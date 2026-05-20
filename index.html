@@ -1617,16 +1617,13 @@
                 ></iframe>
               </div>
 
-              <!-- 导出 PPTX -->
-              <div style="margin-top:16px; display:flex; gap:12px; flex-wrap:wrap;">
-                <button class="btn" @click="exportPPTX()" :disabled="aiPPTExportLoading"
-                  style="padding:12px 28px; border-radius:10px; font-size:15px; font-weight:600; background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none;">
-                  {{ aiPPTExportLoading ? '⏳ 导出中...' : '📦 导出 PPTX 下载' }}
-                </button>
+              <!-- 操作按钮 -->
+              <div style="margin-top:16px; display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
                 <button v-if="aiPPTAssembledPages.length > 0" class="btn" @click="useGeneratedPPTForBroadcast()"
-                  style="padding:12px 28px; border-radius:10px; font-size:15px; font-weight:600; background:linear-gradient(135deg,#f59e0b,#d97706); color:#fff; border:none;">
-                  🎬 用此PPT播报
+                  style="padding:12px 28px; border-radius:10px; font-size:15px; font-weight:600; background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none;">
+                  🎬 同步编辑结果并用于播报
                 </button>
+                <span style="font-size:12px; color:#94a3b8;">💡 PPTX 请在 PPTist 编辑器内直接导出</span>
               </div>
               </div>
             </div>
@@ -3430,7 +3427,8 @@
                 body_prompt: desc.body_prompt || outline.body_prompt || '',
                 ending_prompt: desc.ending_prompt || outline.ending_prompt || '',
                 inline_images: inlineImages,
-                model: aiPPTImageModel.value
+                model: aiPPTImageModel.value,
+                design_spec: outline.design_spec || {}
               })
             }, AI_TIMEOUT_MS);
 
@@ -4060,6 +4058,7 @@
         function applyPPTistResultToBroadcast(result) {
           if (!result || !Array.isArray(result.slides) || !result.slides.length) return false;
 
+          // HTML 转纯文本辅助函数
           const htmlToPlainText = (html = '') => String(html)
             .replace(/<li[^>]*>/gi, '• ')
             .replace(/<\/li>/gi, '\n')
@@ -4072,32 +4071,49 @@
             .replace(/\n{2,}/g, '\n')
             .trim();
 
+          // 从 elements 中提取所有文本（用于播报翻页节点）
+          const extractAllText = (elements) => {
+            if (!Array.isArray(elements)) return '';
+            return elements
+              .filter(el => el.type === 'text')
+              .map(el => htmlToPlainText(el.content || ''))
+              .filter(Boolean)
+              .join('；');
+          };
+
+          // 从 elements 中找到第一个文本元素作为标题
+          const extractTitle = (elements, fallback) => {
+            if (!Array.isArray(elements)) return fallback;
+            const firstText = elements.find(el => el.type === 'text');
+            if (!firstText) return fallback;
+            const text = htmlToPlainText(firstText.content || '').split('\n')[0];
+            return text || fallback;
+          };
+
           const pageData = result.slides.map((slide, index) => {
-            const textElements = (slide?.elements || []).filter(el => el.type === 'text');
-            const titleText = htmlToPlainText(textElements[0]?.content || slide?.name || `第 ${index + 1} 页`).split('\n')[0] || `第 ${index + 1} 页`;
-            const bodyLines = textElements
-              .slice(1)
-              .flatMap(el => htmlToPlainText(el.content || '').split('\n'))
-              .map(line => line.replace(/^•\s*/, '').trim())
-              .filter(Boolean);
+            const elements = slide?.elements || [];
+            const titleText = extractTitle(elements, slide?.name || `第 ${index + 1} 页`);
+            const allText = extractAllText(elements);
+
+            // page_image 优先用 PPTist 快照/缩略图
+            const snapshotUrl = slide?.snapshot || slide?.thumbnail || slide?.previewImage || '';
+            const bgUrl = slide?.background?.type === 'image' ? (slide.background.image?.src || '') : '';
+            const imageUrl = snapshotUrl || bgUrl;
+
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.src = imageUrl || '';
 
             return {
               page_num: index + 1,
               page_title: titleText,
-              page_text: bodyLines.join('；'),
-              page_image: (() => {
-                const img = new Image();
-                img.crossOrigin = 'anonymous';
-                const bgSrc = slide?.background?.type === 'image' ? slide.background.image?.src : '';
-                img.src = bgSrc || '';
-                return img;
-              })(),
-              page_image_url: slide?.background?.type === 'image' ? (slide.background.image?.src || '') : '',
-              layout_style: 'text_only',
-              inline_image_url: null,
-              inline_image_position: null,
-              pptistSlide: slide,
-              body_lines: bodyLines
+              page_text: allText,
+              page_image: img,
+              page_image_url: imageUrl,
+              layout_style: slide.layout_style || 'text_only',
+              inline_image_url: slide.inline_image_url || null,
+              inline_image_position: slide.inline_image_position || null,
+              pptistSlide: slide
             };
           });
 
@@ -4108,19 +4124,20 @@
           pptConfig.pptTitle = result.title || 'PPTist 编辑结果';
           pptConfig.isLocal = false;
 
+          // 同步 aiPPTAssembledPages 用于翻页节点生成
           aiPPTAssembledPages.value = pageData.map((page, idx) => ({
             page_number: idx + 1,
             title: page.page_title,
             subtitle: '',
-            layout_style: 'text_only',
+            layout_style: page.layout_style,
             slots: {
               title: page.page_title,
               subtitle: '',
-              bullets: page.body_lines?.length ? page.body_lines : (page.page_text ? page.page_text.split('；').filter(Boolean) : [])
+              bullets: page.page_text ? page.page_text.split('；').filter(Boolean) : []
             },
             background_url: page.page_image_url || '',
-            inline_image_url: null,
-            inline_image_position: null,
+            inline_image_url: page.inline_image_url || null,
+            inline_image_position: page.inline_image_position || null,
             pptistSlide: page.pptistSlide
           }));
 
@@ -4144,45 +4161,6 @@
           // 不在此处发送数据，等待 PPTist 通过 PPTIST_READY 消息通知已就绪
         }
 
-        async function exportPPTX() {
-          if (aiPPTExportLoading.value) {
-            showToast('PPTX 正在导出中，请勿重复点击', 'warn');
-            return;
-          }
-          showLoading('正在编排页面内容...');
-          aiPPTExportLoading.value = true;
-          addLog('📦 正在生成 PPTX 文件...', 'info');
-          const timeoutNotice = setTimeout(() => {
-            showToast('导出时间较长，请稍候，任务仍在继续', 'warn', 5000);
-          }, 15000);
-          try {
-            const pages = (aiPPTAssembledPages.value || []).map(p => ({
-              ...normalizePageToSlots(p),
-              image_url: p.background_url,
-              image_position: null
-            }));
-            const resp = await fetchWithTimeout(`${API_BASE_URL}/ppt/export-from-outline`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                pages: pages,
-                title: aiPPTTopic.value || 'AI生成的PPT'
-              })
-            });
-            const data = await resp.json();
-            if (data.code !== 0) throw new Error(data.msg);
-            addLog(`✅ PPTX 导出成功: ${data.data.download_url}`, 'success');
-            showToast('PPTX 导出成功，正在下载...', 'success');
-            window.open(data.data.download_url, '_blank');
-          } catch (e) {
-            addLog(`❌ PPTX 导出失败: ${e.message}`, 'error');
-            showToast(`导出失败: ${e.message}`, 'error');
-          } finally {
-            clearTimeout(timeoutNotice);
-            aiPPTExportLoading.value = false;
-            hideLoading();
-          }
-        }
         async function useGeneratedPPTForBroadcast() {
           showLoading('正在将PPT灌入数字人导播台...');
           addLog('🎬 使用 AI 组装后的 PPT 进行播报...', 'info');
@@ -4249,13 +4227,15 @@
           }
         }
 
-        // PPTist 编辑器「确认并使用」→ 同步回翻页节点
+        // PPTist 编辑器「确认并使用」→ 向 PPTist 请求当前编辑数据
         function confirmPPTistAndBroadcast() {
-          showPPTistEditor.value = false;
-          // 触发 useGeneratedPPTForBroadcast，走 V2 流程到翻页节点
-          useGeneratedPPTForBroadcast().then(() => {
-            addLog('✅ 已在编辑器中精修完成，已同步至播报流程，可生成翻页节点', 'success');
-          });
+          const iframe = pptistFrame.value;
+          if (!iframe?.contentWindow) {
+            showToast('编辑器未就绪，请稍后重试', 'warn');
+            return;
+          }
+          addLog('📤 正在向 PPTist 请求当前编辑数据...', 'info');
+          iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, '*');
         }
 
         // 日志工具
@@ -5808,9 +5788,13 @@ ${sentencesList}
           // 监听播报模式切换
           watch(() => usePPT.value, updateAIGenerateButtonState, { immediate: true });
           window.addEventListener('message', (event) => {
-            if (event.data?.type === 'PPT_DATA_EXPORTED') {
-              applyPPTistResultToBroadcast(event.data.data);
-              showToast('✅ 已从 PPTist 同步编辑结果', 'success');
+            if (event.data?.type === 'PPT_DATA_EXPORTED' || event.data?.type === 'PPTIST_CURRENT_DATA') {
+              const success = applyPPTistResultToBroadcast(event.data.data);
+              if (success) {
+                showPPTistEditor.value = false;
+                showToast('✅ 已从 PPTist 同步编辑结果', 'success');
+                addLog('✅ 已在编辑器中精修完成，已同步至播报流程，可生成翻页节点', 'success');
+              }
             }
             if (event.data?.type === 'PPTIST_READY') {
               const iframe = pptistFrame.value;
@@ -5962,7 +5946,7 @@ ${sentencesList}
           previewSlidePage, pptPreviewCanvas, currentEditingSlide, selectedSlotSummary, selectedImageSlot,
           historyStack, historyIndex, canUndo, canRedo, undo, redo,
           getPageTypeLabel, switchToAIGenerate, generatePPTOutline, generatePPTBackgrounds,
-          regeneratePage, addBullet, openGeneratedImage, exportPPTX,
+          regeneratePage, addBullet, openGeneratedImage,
           useGeneratedPPTForBroadcast, openSlidePreview, openSlideEditor, closeSlideEditor,
           regenerateInlineImage, regenerateCoverEndingBackground, regeneratePageImage, currentSlideImagePrompt, assemblePPT, getEditorStageStyle, getEditorShellStyle, getThumbnailSummary,
           getThumbnailDividerStyle, showSlideDivider, ensureSlotArray, ensureTimelineMilestones, updateSlot, updateBullet, updateMilestoneLabel, updateMilestoneText,
