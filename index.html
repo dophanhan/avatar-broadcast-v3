@@ -3420,8 +3420,8 @@
               }
             });
 
-            // 2. 直接发送给画图接口 (封面 + 正文底图 + 尾页 + 插图)
-            showLoading('正在生成正文底图...');
+            // 2. 直接发送给画图接口 (封面 + 正文底板 + 尾页 + 插图)
+            showLoading('正在生成封面、尾页和页面插图...');
             const imageResp = await fetchWithTimeout(`${API_BASE_URL}/ai/generate-ppt-backgrounds`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -3486,7 +3486,7 @@
         async function regeneratePage(idx) {
           const key = aiPPTBackgrounds.value[idx]?.key;
           if (!key) {
-            addLog(`❌ regeneratePage: 无效的母版索引 ${idx}`, 'error');
+            addLog(`❌ regeneratePage: 无效的背景索引 ${idx}`, 'error');
             return;
           }
           aiPPTBackgrounds.value[idx].status = 'loading';
@@ -3509,7 +3509,7 @@
               aiPPTAllImages.value = { ...aiPPTAllImages.value, [key]: val };
               aiPPTBackgrounds.value.splice(idx, 1, { key, page_number: 0, image_url: val.image_url, status: val.status || 'failed', error: val.error || '' });
               assemblePPT();
-              addLog(`✅ ${key} 母版重生成成功`, 'success');
+              addLog(`✅ ${key} 背景重生成成功`, 'success');
             } else {
               aiPPTBackgrounds.value.splice(idx, 1, { key, page_number: 0, image_url: null, status: 'failed', error: 'no result' });
             }
