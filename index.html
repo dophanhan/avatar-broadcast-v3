@@ -3371,8 +3371,13 @@
             else if (page.layout_style === 'ending') bgUrl = images.ending?.image_url || bgUrl;
             const slots = buildSlotsFromPage(page);
             const imageSlot = getPrimaryImageSlot(page.layout_style);
-            if (imageSlot && images['inline_slide' + page.page_number]?.image_url) {
-              slots[imageSlot] = images['inline_slide' + page.page_number].image_url;
+            if (imageSlot) {
+              var inlineUrl = images['inline_slide' + page.page_number];
+              if (inlineUrl && inlineUrl.image_url) {
+                slots[imageSlot] = inlineUrl.image_url;
+              } else {
+                slots[imageSlot] = '';
+              }
             }
             return normalizePageToSlots({
               ...page,
