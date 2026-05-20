@@ -3858,12 +3858,15 @@
         }
 
         function renderDataFocus(slideType, kpi, description, imageUrl, style) {
-          var startY = percentY(0.26);
+          var startY = percentY(0.24);
+          var cardW = CANVAS_WIDTH-2*TEMPLATE_MARGIN;
+          var descH = Math.max(60, (description||[]).length * (style.fsBody||15) * 2.2);
+          var cardH = 170 + descH;
           var el = [
-            _shapeElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:130, fill:style.surface_card}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+9, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:35, content:_textHtml((kpi&&kpi.label)||'',(style.fsSub||15),'normal',style.ink_secondary), align:'center'}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+40, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:75, content:_textHtml((kpi&&kpi.value)||'',(style.fsKPI||52),'bold',style.primary), align:'center'}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN+10, y:startY+130, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN-20, height:60, content:_bulletHtml(description||[],(style.fsBody||15),style.ink)})
+            _shapeElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY, width:cardW, height:cardH, fill:style.surface_card, keypoints:[0.04]}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+9, width:cardW, height:35, content:_textHtml((kpi&&kpi.label)||'',(style.fsSub||15),'normal',style.ink_secondary), align:'center'}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+40, width:cardW, height:75, content:_textHtml((kpi&&kpi.value)||'',(style.fsKPI||52),'bold',style.primary), align:'center'}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN+16, y:startY+130, width:cardW-32, height:descH, content:_bulletHtml(description||[],(style.fsBody||15),style.ink)})
           ];
           if (imageUrl) {
             el.push({ type:'image', id:_genId(slideType,'image'), left:75, top:startY+230, width:CANVAS_WIDTH-150, height:160, src:imageUrl, fixedRatio:false, radius:4 });
@@ -3892,11 +3895,13 @@
         function renderTextLeftChartRight(slideType, title, subtitle, bullets, imageUrl, style) {
           var leftX = TEMPLATE_MARGIN, leftW = 440;
           var rightX = leftX+leftW+GUTTER_X, rightW = CANVAS_WIDTH-leftW-2*TEMPLATE_MARGIN-GUTTER_X;
+          var cardH = Math.max(200, (bullets||[]).length * (style.fsBody||15) * 2.2 + 140);
           var el = [
-            _textElement({slideType:slideType, x:leftX, y:percentY(0.07), width:leftW, height:50, content:_textHtml(title||'',(style.fsTitle||30),'normal',style.ink)}),
-            _textElement({slideType:slideType, x:leftX, y:percentY(0.17), width:leftW, height:28, content:_textHtml(subtitle||'',(style.fsSub||16),'normal',style.ink_secondary)}),
-            _lineElement({slideType:slideType, start:[leftX, percentY(0.237)], end:[leftX+125, percentY(0.237)], color:style.primary}),
-            _textElement({slideType:slideType, x:leftX+7.5, y:percentY(0.27), width:leftW-15, height:345, content:_bulletHtml(bullets||[], (style.fsBody||15), style.ink), lineHeight:1.3})
+            _shapeElement({slideType:slideType, x:leftX, y:percentY(0.05), width:leftW, height:cardH, fill:style.surface_card, keypoints:[0.04]}),
+            _textElement({slideType:slideType, x:leftX+16, y:percentY(0.08), width:leftW-32, height:50, content:_textHtml(title||'',(style.fsTitle||30),'normal',style.ink)}),
+            _textElement({slideType:slideType, x:leftX+16, y:percentY(0.18), width:leftW-32, height:28, content:_textHtml(subtitle||'',(style.fsSub||16),'normal',style.ink_secondary)}),
+            _lineElement({slideType:slideType, start:[leftX+16, percentY(0.242)], end:[leftX+141, percentY(0.242)], color:style.primary}),
+            _textElement({slideType:slideType, x:leftX+23, y:percentY(0.27), width:leftW-46, height:cardH-160, content:_bulletHtml(bullets||[], (style.fsBody||15), style.ink), lineHeight:1.3})
           ];
           if (imageUrl) {
             el.push({ type:'image', id:_genId(slideType,'image'), left:rightX, top:percentY(0.16), width:rightW, height:345, src:imageUrl, fixedRatio:false, radius:4 });
@@ -3964,9 +3969,9 @@
             // 统一字号系统：从 design_spec 取，14-22 范围保护
             var fsBody = Math.max(14, Math.min(22, Number(designSpec.body_font_size) || 18));
             var fsTitle = Math.round(fsBody * 1.7);
-            var fsSub = Math.round(fsBody * 0.78);
+            var fsSub = Math.round(fsBody * 0.88);
             var fsKPI = Math.round(fsBody * 2.8);
-            var fsCardTitle = Math.round(fsBody * 1.1);
+            var fsCardTitle = Math.round(fsBody * 1.2);
             // 注入字号到 style 对象，供 render 函数读取
             style.fsBody = fsBody;
             style.fsTitle = fsTitle;
