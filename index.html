@@ -2603,7 +2603,6 @@
         const aiPPTBackgrounds = ref([]);
         const aiPPTOutlineLoading = ref(false);
         const aiPPTBackgroundsLoading = ref(false);
-        const aiPPTExportLoading = ref(false);
         const allBackgroundsReady = computed(() => {
           if (!aiPPTBackgrounds.value || aiPPTBackgrounds.value.length === 0) return false;
           return aiPPTBackgrounds.value.every(bg => bg.status === 'done');
@@ -5942,7 +5941,7 @@ ${sentencesList}
           pptSource, aiPPTTopic, aiPPTPageCount, aiPPTImageModel, aiPPTOutline, aiPPTOutlineDesc, aiPPTThemeColor,
           aiPPTSlidesLayout, aiPPTAssembledPages, aiPPTAllImages, showSlideEditor, editingSlideIdx,
           aiPPTSelectedPage, aiPPTBackgrounds, aiPPTOutlineLoading,
-          aiPPTBackgroundsLoading, aiPPTExportLoading, allBackgroundsReady,
+          aiPPTBackgroundsLoading, allBackgroundsReady,
           previewSlidePage, pptPreviewCanvas, currentEditingSlide, selectedSlotSummary, selectedImageSlot,
           historyStack, historyIndex, canUndo, canRedo, undo, redo,
           getPageTypeLabel, switchToAIGenerate, generatePPTOutline, generatePPTBackgrounds,
