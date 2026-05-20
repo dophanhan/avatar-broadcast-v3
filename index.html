@@ -3785,19 +3785,32 @@
           ];
         }
 
-        function renderTextOnly(slideType, title, subtitle, bullets, style) {
+        function renderTextOnly(slideType, title, subtitle, bullets, style, bodySize) {
+          bodySize = bodySize || 16;
+          var titleSize = bodySize * 1.8;
           var elements = [];
-          var y = percentY(0.1);
+          var cardX = TEMPLATE_MARGIN, cardW = CANVAS_WIDTH - 2 * TEMPLATE_MARGIN;
+          var titleH = title ? (titleSize * 1.6 + 20) : 0;
+          var subH = subtitle ? (bodySize * 0.8 + 20) : 0;
+          var bulletsH = (bullets && bullets.length) ? Math.max(120, bullets.length * bodySize * 2.2) : 0;
+          var cardH = titleH + subH + bulletsH + 40;
+          var startY = percentY(0.08);
+          // 卡片背景
+          if (cardH > 0) {
+            elements.push(_shapeElement({slideType:slideType, x:cardX, y:startY, width:cardW, height:cardH, fill:style.surface_card, keypoints:[0.04]}));
+          }
+          var y = startY + 18;
           if (title) {
-            elements.push(_textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:y, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:50, content:_textHtml(title,30,style.titleWeight||'bold',style.ink), lineHeight:1.2}));
-            y += 55;
+            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:titleSize*1.6, content:_textHtml(title, titleSize, style.titleWeight||'bold', style.ink), lineHeight:1.2}));
+            y += titleSize * 1.8 + 2;
           }
           if (subtitle) {
-            elements.push(_textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:y, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:28, content:_textHtml(subtitle,16,'normal',style.ink_secondary)}));
-            y += 35;
+            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:bodySize*0.9, content:_textHtml(subtitle, bodySize*0.75, 'normal', style.ink_secondary)}));
+            y += bodySize * 1.2;
           }
           if (bullets && bullets.length) {
-            elements.push(_textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:y, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:Math.max(200, bullets.length*30), content:_bulletHtml(bullets,16,style.ink), lineHeight:1.5}));
+            y += 6;
+            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:Math.max(120, bullets.length*bodySize*2.2), content:_bulletHtml(bullets, bodySize, style.ink), lineHeight:1.5}));
           }
           return elements;
         }
@@ -3812,8 +3825,8 @@
             return [
               _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:colHeight, fill:style.surface_card}),
               _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:48, fill:style.primary, keypoints:[0.05]}),
-              _textElement({slideType:slideType, x:x+10, y:startY+5, width:colWidth-20, height:40, content:_textHtml(col.title||'',18,'bold','#ffffff'), align:'center'}),
-              _textElement({slideType:slideType, x:x+10, y:startY+55, width:colWidth-20, height:colHeight-60, content:_bulletHtml(col.items||[],14,style.ink)})
+              _textElement({slideType:slideType, x:x+10, y:startY+5, width:colWidth-20, height:40, content:_textHtml(col.title||'',(style.fsCardTitle||18),'bold','#ffffff'), align:'center'}),
+              _textElement({slideType:slideType, x:x+10, y:startY+55, width:colWidth-20, height:colHeight-60, content:_bulletHtml(col.items||[],(style.fsBody||14),style.ink)})
             ];
           });
         }
@@ -3832,8 +3845,8 @@
             return [
               _shapeElement({slideType:slideType, x:pos.x, y:pos.y, width:gridWidth, height:gridHeight, fill:style.surface_card}),
               _shapeElement({slideType:slideType, x:pos.x, y:pos.y, width:4, height:gridHeight, fill:style.primary}),
-              _textElement({slideType:slideType, x:pos.x+25, y:pos.y+15, width:gridWidth-50, height:35, content:_textHtml(data.title||'',18,'bold',style.primary)}),
-              _textElement({slideType:slideType, x:pos.x+25, y:pos.y+55, width:gridWidth-50, height:gridHeight-70, content:_textHtml(data.value||'',15,'normal',style.ink)})
+              _textElement({slideType:slideType, x:pos.x+25, y:pos.y+15, width:gridWidth-50, height:35, content:_textHtml(data.title||'',(style.fsCardTitle||18),'bold',style.primary)}),
+              _textElement({slideType:slideType, x:pos.x+25, y:pos.y+55, width:gridWidth-50, height:gridHeight-70, content:_textHtml(data.value||'',(style.fsBody||15),'normal',style.ink)})
             ];
           }).flat();
         }
@@ -3842,9 +3855,9 @@
           var startY = percentY(0.26);
           var el = [
             _shapeElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:130, fill:style.surface_card}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+9, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:35, content:_textHtml((kpi&&kpi.label)||'',15,'normal',style.ink_secondary), align:'center'}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+40, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:75, content:_textHtml((kpi&&kpi.value)||'',52,'bold',style.primary), align:'center'}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN+10, y:startY+130, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN-20, height:60, content:_bulletHtml(description||[],15,style.ink)})
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+9, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:35, content:_textHtml((kpi&&kpi.label)||'',(style.fsSub||15),'normal',style.ink_secondary), align:'center'}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+40, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:75, content:_textHtml((kpi&&kpi.value)||'',(style.fsKPI||52),'bold',style.primary), align:'center'}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN+10, y:startY+130, width:CANVAS_WIDTH-2*TEMPLATE_MARGIN-20, height:60, content:_bulletHtml(description||[],(style.fsBody||15),style.ink)})
           ];
           if (imageUrl) {
             el.push({ type:'image', id:_genId(slideType,'image'), left:75, top:startY+230, width:CANVAS_WIDTH-150, height:160, src:imageUrl, fixedRatio:false, radius:4 });
@@ -3863,8 +3876,8 @@
             var isCur = m&&m.is_current;
             elements.push(
               _shapeElement({slideType:slideType, x:lineX-9, y:nodeY-9, width:18, height:18, pathFormula:'roundRect', fill:isCur?style.primary:'#e0e0e0', outline:isCur?{style:'solid',width:2,color:style.primary}:null}),
-              _textElement({slideType:slideType, x:22.5, y:nodeY-15, width:150, height:30, content:_textHtml((m&&m.label)||'',14,'bold',isCur?style.primary:'#525252'), align:'right'}),
-              _textElement({slideType:slideType, x:lineX+30, y:nodeY-12, width:700, height:40, content:_textHtml((m&&(m.text||m.event))||'',15,isCur?'bold':'normal',style.ink)})
+              _textElement({slideType:slideType, x:22.5, y:nodeY-15, width:150, height:30, content:_textHtml((m&&m.label)||'',(style.fsSub||14),'bold',isCur?style.primary:'#525252'), align:'right'}),
+              _textElement({slideType:slideType, x:lineX+30, y:nodeY-12, width:700, height:40, content:_textHtml((m&&(m.text||m.event))||'',(style.fsBody||15),isCur?'bold':'normal',style.ink)})
             );
           });
           return elements;
@@ -3874,10 +3887,10 @@
           var leftX = TEMPLATE_MARGIN, leftW = 440;
           var rightX = leftX+leftW+GUTTER_X, rightW = CANVAS_WIDTH-leftW-2*TEMPLATE_MARGIN-GUTTER_X;
           var el = [
-            _textElement({slideType:slideType, x:leftX, y:percentY(0.07), width:leftW, height:50, content:_textHtml(title||'',30,'normal',style.ink)}),
-            _textElement({slideType:slideType, x:leftX, y:percentY(0.17), width:leftW, height:28, content:_textHtml(subtitle||'',16,'normal',style.ink_secondary)}),
+            _textElement({slideType:slideType, x:leftX, y:percentY(0.07), width:leftW, height:50, content:_textHtml(title||'',(style.fsTitle||30),'normal',style.ink)}),
+            _textElement({slideType:slideType, x:leftX, y:percentY(0.17), width:leftW, height:28, content:_textHtml(subtitle||'',(style.fsSub||16),'normal',style.ink_secondary)}),
             _lineElement({slideType:slideType, start:[leftX, percentY(0.237)], end:[leftX+125, percentY(0.237)], color:style.primary}),
-            _textElement({slideType:slideType, x:leftX+7.5, y:percentY(0.27), width:leftW-15, height:345, content:_bulletHtml(bullets||[],15,style.ink), lineHeight:1.3})
+            _textElement({slideType:slideType, x:leftX+7.5, y:percentY(0.27), width:leftW-15, height:345, content:_bulletHtml(bullets||[], style.fsBody, style.ink), lineHeight:1.3})
           ];
           if (imageUrl) {
             el.push({ type:'image', id:_genId(slideType,'image'), left:rightX, top:percentY(0.16), width:rightW, height:345, src:imageUrl, fixedRatio:false, radius:4 });
@@ -3903,8 +3916,8 @@
             return [
               _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:colHeight, fill:style.surface_card}),
               _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:45, fill:accentColor, keypoints:[0.05], opacity:0.12}),
-              _textElement({slideType:slideType, x:x, y:startY+3, width:colWidth, height:39, content:_textHtml((data&&data.title)||'',18,'bold',accentColor), align:'center'}),
-              _textElement({slideType:slideType, x:x+10, y:startY+60, width:colWidth-20, height:colHeight-75, content:_bulletHtml((data&&data.items)||[],15,style.ink), lineHeight:1.3})
+              _textElement({slideType:slideType, x:x, y:startY+3, width:colWidth, height:39, content:_textHtml((data&&data.title)||'',(style.fsCardTitle||18),'bold',accentColor), align:'center'}),
+              _textElement({slideType:slideType, x:x+10, y:startY+60, width:colWidth-20, height:colHeight-75, content:_bulletHtml((data&&data.items)||[],(style.fsBody||15),style.ink), lineHeight:1.3})
             ];
           };
           return [].concat(renderCol(leftX,leftData,style.primary), renderCol(rightX,rightData,'#24a148'));
@@ -3942,7 +3955,22 @@
             var subtitle = slots.subtitle || page.subtitle || '';
             var slideType = 'slide' + idx;
             var coverMode = style.coverIsDark ? 'dark' : 'light';
+            // 统一字号系统：从 design_spec 取，14-22 范围保护
+            var fsBody = Math.max(14, Math.min(22, Number(ds.body_font_size) || 18));
+            var fsTitle = Math.round(fsBody * 1.7);
+            var fsSub = Math.round(fsBody * 0.78);
+            var fsKPI = Math.round(fsBody * 2.8);
+            var fsCardTitle = Math.round(fsBody * 1.1);
+            // 注入字号到 style 对象，供 render 函数读取
+            style.fsBody = fsBody;
+            style.fsTitle = fsTitle;
+            style.fsSub = fsSub;
+            style.fsKPI = fsKPI;
+            style.fsCardTitle = fsCardTitle;
             var elements = [];
+
+            var bodySize = Math.max(14, Math.min(22, Number(ds.body_font_size) || 18));
+            var titleSize = Math.round(bodySize * 1.8);
 
             // 从 slots 中提取图片 URL
             var imageUrl = '';
@@ -3994,7 +4022,7 @@
               // text_only 和所有其他版式
               var bullets = slots.bullets || extractExactContentFromSlots(layout, slots) || [];
               bullets = Array.isArray(bullets) ? bullets.filter(Boolean) : [];
-              elements = renderTextOnly(slideType, title, subtitle, bullets, style);
+              elements = renderTextOnly(slideType, title, subtitle, bullets, style, bodySize);
             }
 
             // 背景：优先使用页面 background_url，否则纯色
