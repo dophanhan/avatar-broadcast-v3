@@ -1286,7 +1286,7 @@
           
           <!-- 左侧：视频容器 -->
           <div class="video-container" ref="videoContainer">
-            <canvas ref="compositeCanvas" :width="canvasSize.width" :height="canvasSize.height"></canvas>
+            <canvas ref="compositeCanvas" :width="canvasSize.width || 1920" :height="canvasSize.height || 1080"></canvas>
             <button class="fullscreen-btn" @click="toggleFullscreen">
               <span v-if="!isFullscreen">⛶ 全屏</span><span v-else>⛶ 退出</span>
             </button>
