@@ -1608,6 +1608,7 @@
                 <div style="background:#8b5cf6; color:#fff; padding:8px 16px; font-size:13px; display:flex; justify-content:space-between; align-items:center;">
                   <span>📝 专业编辑器精修</span>
                   <button @click="confirmPPTistAndBroadcast()" style="background:#10b981; color:#fff; border:none; padding:6px 18px; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer;">✅ 确认并使用</button>
+                  <button @click="triggerPPTistExport()" style="background:#f59e0b; color:#fff; border:none; padding:6px 18px; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer;">📦 导出 PPTX</button>
                 </div>
                 <iframe 
                   ref="pptistFrame"
@@ -1615,6 +1616,30 @@
                   style="width:100%; height:75vh; border:none;"
                   @load="onPPTistFrameLoaded"
                 ></iframe>
+                <!-- PPTist 日志面板 -->
+                <div v-if="pptistLogs.length > 0" style="border-top:1px solid #e2e8f0;">
+                  <div @click="pptistLogShow = !pptistLogShow" style="display:flex; justify-content:space-between; align-items:center; padding:6px 12px; background:#f1f5f9; cursor:pointer; font-size:12px; user-select:none;">
+                    <span>🐛 PPTist 日志 ({{ pptistLogs.length }}) <span v-if="pptistLogErrorCount > 0" style="color:#ef4444;">⚠️ {{ pptistLogErrorCount }} 错误</span></span>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      <select v-model="pptistLogFilter" @click.stop style="font-size:11px; padding:2px 4px; border:1px solid #cbd5e1; border-radius:3px; background:#fff;">
+                        <option value="all">全部</option>
+                        <option value="error">仅错误</option>
+                        <option value="warn">warn+error</option>
+                      </select>
+                      <button @click.stop="pptistLogs = []; pptistLogErrorCount = 0" style="font-size:11px; padding:2px 6px; border:1px solid #cbd5e1; border-radius:3px; background:#fff; cursor:pointer;">清空</button>
+                      <span style="font-size:11px; color:#94a3b8;">{{ pptistLogShow ? '▲' : '▼' }}</span>
+                    </div>
+                  </div>
+                  <div v-show="pptistLogShow" ref="pptistLogContainer" style="max-height:200px; overflow-y:auto; padding:4px 8px; background:#1e293b; font-family:monospace; font-size:11px;">
+                    <div v-for="(log, i) in filteredPPTistLogs" :key="i" :style="{ padding:'2px 4px', borderBottom:'1px solid rgba(255,255,255,0.04)', color: logColor(log.level), whiteSpace:'pre-wrap', wordBreak:'break-all' }">
+                      <span style="color:#64748b;">{{ formatPPTistTime(log.timestamp) }}</span>
+                      <span :style="{ fontWeight:'bold', marginLeft:'8px', color: logColor(log.level) }">{{ log.level.toUpperCase() }}</span>
+                      <span style="marginLeft:'6px'">{{ log.event }}</span>
+                      <span v-if="log.payload" style="color:#94a3b8; marginLeft:'6px'">{{ shortPayload(log.payload) }}</span>
+                    </div>
+                    <div v-if="filteredPPTistLogs.length === 0" style="color:#64748b; text-align:center; padding:12px;">暂无日志</div>
+                  </div>
+                </div>
               </div>
 
               <!-- 操作按钮 -->
@@ -1623,7 +1648,7 @@
                   style="padding:12px 28px; border-radius:10px; font-size:15px; font-weight:600; background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none;">
                   🎬 同步编辑结果并用于播报
                 </button>
-                <span style="font-size:12px; color:#94a3b8;">💡 PPTX 请在 PPTist 编辑器内直接导出</span>
+                <span style="font-size:12px; color:#94a3b8;">💡 请在编辑器中精修后点「确认并使用」开始播报</span>
               </div>
               </div>
             </div>
@@ -2569,10 +2594,36 @@
         const editingSlideIdx = ref(null);    // 正在编辑的页面索引
         const aiPPTThemeColor = ref('#1e3a8a');  // 后端返回的 theme_color
         const showPPTistEditor = ref(false);
-        const PPTIST_EDITOR_URL = 'https://master.avatar-broadcast-v3.pages.dev/editor/';
+        const PPTIST_EDITOR_URL = (() => {
+          // 使用当前部署的同域 editor，避免加载 master 分支旧版本
+          const base = window.location.origin;
+          return base + '/editor/';
+        })();
         const pptistEditorUrl = ref(PPTIST_EDITOR_URL);
         const pptistFrame = ref(null);
         const pptistFrameLoaded = ref(false);
+        // PPTist 日志面板
+        const pptistLogs = ref([]);
+        const pptistLogErrorCount = ref(0);
+        const pptistLogShow = ref(true);
+        const pptistLogFilter = ref('all');
+        const pptistLogContainer = ref(null);
+        const filteredPPTistLogs = computed(() => {
+          if (pptistLogFilter.value === 'all') return pptistLogs.value;
+          if (pptistLogFilter.value === 'warn') return pptistLogs.value.filter(e => e.level === 'warn' || e.level === 'error' || e.level === 'fatal');
+          return pptistLogs.value.filter(e => e.level === 'error' || e.level === 'fatal');
+        });
+        function logColor(level) {
+          const map = { debug: '#80cbc4', info: '#90caf9', warn: '#ffb74d', error: '#ef5350', fatal: '#ff1744' };
+          return map[level] || '#e0e0e0';
+        }
+        function formatPPTistTime(ts) {
+          const d = new Date(ts);
+          return d.toLocaleTimeString('zh-CN', { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+        }
+        function shortPayload(p) {
+          try { return JSON.stringify(p).slice(0, 120); } catch { return ''; }
+        }
         // Bug3+4: 全局字体样式
         const fontStyle = reactive({
           titleSize: 36,
@@ -3407,10 +3458,12 @@
             // 1. 提取所有插图 (图文版式页的 inline_image_prompt)
             const inlineImages = [];
             pages.forEach(page => {
-              if (IMAGE_CAPABLE_LAYOUTS.includes(page.layout_style) && page.inline_image_prompt) {
+              const prompt = page.inline_image_prompt || buildFallbackInlineImagePrompt(page, outline);
+              if (IMAGE_CAPABLE_LAYOUTS.includes(page.layout_style) && prompt) {
+                page.inline_image_prompt = prompt;
                 inlineImages.push({
                   key: 'inline_slide' + page.page_number,
-                  prompt: page.inline_image_prompt,
+                  prompt,
                   page_number: page.page_number
                 });
               }
@@ -3446,8 +3499,8 @@
               slides: pages.map(p => ({
                 page_number: p.page_number,
                 layout_style: p.layout_style,
-                has_image: IMAGE_CAPABLE_LAYOUTS.includes(p.layout_style) && !!p.inline_image_prompt,
-                image_prompt: p.inline_image_prompt,
+                has_image: IMAGE_CAPABLE_LAYOUTS.includes(p.layout_style) && !!(p.inline_image_prompt || buildFallbackInlineImagePrompt(p, outline)),
+                image_prompt: p.inline_image_prompt || buildFallbackInlineImagePrompt(p, outline),
                 image_position: null
               }))
             };
@@ -3756,39 +3809,155 @@
           return `<ul>${items.map(function(s){ return `<li style="font-size:${size}px;color:${color};margin-bottom:8px;">${s}</li>`; }).join('')}</ul>`;
         }
 
-        // deriveColors
-        function deriveColors(style, mode) {
-          mode = mode || 'light';
-          if (mode === 'dark') return { bg:style.surface_dark, title:'#ffffff', subtitle:style.ink_muted||'#8c8c8c', accent:style.primary, card:style.surface_card, text:'#f7f8f8', textSec:style.ink_secondary };
-          return { bg:style.canvas, title:style.ink, subtitle:style.ink_secondary, accent:style.primary, card:style.surface_card, text:style.ink, textSec:style.ink_secondary };
+        function hexToRgb(hex) {
+          const safe = String(hex || '').replace('#', '').trim();
+          if (!/^[0-9a-fA-F]{6}$/.test(safe)) return null;
+          return {
+            r: parseInt(safe.slice(0, 2), 16),
+            g: parseInt(safe.slice(2, 4), 16),
+            b: parseInt(safe.slice(4, 6), 16),
+          };
+        }
+
+        function luminance(hex) {
+          const rgb = hexToRgb(hex);
+          if (!rgb) return 0;
+          const toLinear = (v) => {
+            const c = v / 255;
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+          };
+          const r = toLinear(rgb.r);
+          const g = toLinear(rgb.g);
+          const b = toLinear(rgb.b);
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+
+        function contrastRatio(bg, fg) {
+          const l1 = luminance(bg);
+          const l2 = luminance(fg);
+          const light = Math.max(l1, l2);
+          const dark = Math.min(l1, l2);
+          return (light + 0.05) / (dark + 0.05);
+        }
+
+        function readableTextColor(bg, preferred, fallbackLight = '#FFFFFF', fallbackDark = '#111111') {
+          const picked = preferred || fallbackDark;
+          if (contrastRatio(bg, picked) >= 4.5) return picked;
+          return contrastRatio(bg, fallbackLight) >= contrastRatio(bg, fallbackDark)
+            ? fallbackLight
+            : fallbackDark;
+        }
+
+        function buildRenderStyle(style, mode) {
+          const isDark = mode === 'dark' || style.coverIsDark;
+          const bg = isDark ? (style.surface_dark || '#111111') : (style.canvas || '#FFFFFF');
+          const card = isDark ? (style.surface_card_dark || style.surface_card || '#1E1E1E') : (style.surface_card || '#F4F4F4');
+          const ink = readableTextColor(bg, style.ink);
+          const inkSecondary = readableTextColor(bg, style.ink_secondary, '#D1D5DB', '#4B5563');
+          const cardInk = readableTextColor(card, style.ink);
+          const cardInkSecondary = readableTextColor(card, style.ink_secondary, '#D1D5DB', '#4B5563');
+
+          return {
+            ...style,
+            mode,
+            bg,
+            card,
+            ink,
+            ink_secondary: inkSecondary,
+            card_ink: cardInk,
+            card_ink_secondary: cardInkSecondary,
+            accent: style.primary,
+          };
+        }
+
+        function calcTypography(layout, itemCount, density) {
+          const itemN = Math.max(1, Number(itemCount) || 1);
+          const denseMap = { low: 1.08, medium: 1, high: 0.92 };
+          const densityFactor = denseMap[density] || 1;
+
+          const base = {
+            title: 46,
+            subtitle: 22,
+            body: 26,
+            cardTitle: 24,
+            kpi: 72,
+            timelineLabel: 20,
+          };
+
+          const byLayout = {
+            text_only: { title: 48, body: 28, subtitle: 22 },
+            text_left_chart_right: { title: 44, body: 24, subtitle: 20 },
+            image_left_text_right: { title: 44, body: 24, subtitle: 20 },
+            comparison: { title: 44, body: 22, cardTitle: 24 },
+            three_columns: { title: 42, body: 22, cardTitle: 22 },
+            grid_4: { title: 42, body: 22, cardTitle: 22, kpi: 56 },
+            data_focus: { title: 44, body: 24, kpi: 86 },
+            timeline: { title: 44, body: 22, timelineLabel: 20 },
+            cover: { title: 52, subtitle: 24 },
+            ending: { title: 46, subtitle: 22 },
+          };
+
+          const preset = { ...base, ...(byLayout[layout] || {}) };
+          const shrink = itemN >= 6 ? 0.88 : itemN >= 4 ? 0.94 : 1;
+
+          return {
+            title: Math.round(preset.title * densityFactor * shrink),
+            subtitle: Math.round(preset.subtitle * densityFactor),
+            body: Math.round(preset.body * densityFactor * shrink),
+            cardTitle: Math.round(preset.cardTitle * densityFactor),
+            kpi: Math.round(preset.kpi * densityFactor),
+            timelineLabel: Math.round((preset.timelineLabel || 20) * densityFactor),
+          };
+        }
+
+        function buildFallbackInlineImagePrompt(page, outline) {
+          const ds = outline?.design_spec || {};
+          const styleId = ds.style_id || 'ibm_carbon';
+          const title = page?.title || 'presentation section';
+          const subtitle = page?.subtitle || '';
+          const points = (page?.exact_content || []).slice(0, 3).join(', ');
+
+          return [
+            `editorial presentation illustration for ${title}`,
+            subtitle,
+            points,
+            `style reference ${styleId}`,
+            'clean composition',
+            'professional presentation visual',
+            '16:9',
+            'high detail',
+            '--no text, watermark, logo, letters'
+          ].filter(Boolean).join(', ');
         }
 
         // ========== 动态布局渲染函数 ==========
         function renderCover(slideType, title, subtitle, style, mode) {
           mode = mode || 'light';
-          var colors = deriveColors(style, mode);
+          var rs = buildRenderStyle(style, mode);
           var topBandHeight = percentY(0.5);
           var bottomBandHeight = percentY(0.11);
           return [
-            _shapeElement({slideType:slideType, x:0, y:0, width:CANVAS_WIDTH, height:topBandHeight, fill:colors.bg}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:percentY(0.12), width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:130, content:_textHtml(title||'',44,style.titleWeight||'bold',colors.title), align:'center', lineHeight:1.2}),
-            _lineElement({slideType:slideType, start:[percentX(0.425),percentY(0.37)], end:[percentX(0.575),percentY(0.37)], color:style.primary}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN*2, y:percentY(0.43), width:CANVAS_WIDTH-4*TEMPLATE_MARGIN, height:60, content:_textHtml(subtitle||'',20,'normal',colors.subtitle), align:'center'}),
-            _shapeElement({slideType:slideType, x:0, y:CANVAS_HEIGHT-bottomBandHeight, width:CANVAS_WIDTH, height:bottomBandHeight, fill:style.primary, opacity:0.12})
+            _shapeElement({slideType:slideType, x:0, y:0, width:CANVAS_WIDTH, height:topBandHeight, fill:rs.bg}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:percentY(0.12), width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:130, content:_textHtml(title||'',44,rs.titleWeight||'bold',rs.ink), align:'center', lineHeight:1.2}),
+            _lineElement({slideType:slideType, start:[percentX(0.425),percentY(0.37)], end:[percentX(0.575),percentY(0.37)], color:rs.accent}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN*2, y:percentY(0.43), width:CANVAS_WIDTH-4*TEMPLATE_MARGIN, height:60, content:_textHtml(subtitle||'',20,'normal',rs.ink_secondary), align:'center'}),
+            _shapeElement({slideType:slideType, x:0, y:CANVAS_HEIGHT-bottomBandHeight, width:CANVAS_WIDTH, height:bottomBandHeight, fill:rs.accent, opacity:0.12})
           ];
         }
 
         function renderEnding(slideType, title, subtitle, style) {
+          var rs = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
           var bottomBandHeight = percentY(0.11);
           return [
-            _lineElement({slideType:slideType, start:[percentX(0.4),percentY(0.41)], end:[percentX(0.6),percentY(0.41)], color:style.primary}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:percentY(0.23), width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:90, content:_textHtml(title||'',40,'normal',style.ink)}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN*2, y:percentY(0.48), width:CANVAS_WIDTH-4*TEMPLATE_MARGIN, height:80, content:_textHtml(subtitle||'',18,'normal',style.ink_secondary)}),
-            _shapeElement({slideType:slideType, x:0, y:CANVAS_HEIGHT-bottomBandHeight, width:CANVAS_WIDTH, height:bottomBandHeight, fill:style.primary, opacity:0.12})
+            _lineElement({slideType:slideType, start:[percentX(0.4),percentY(0.41)], end:[percentX(0.6),percentY(0.41)], color:rs.accent}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:percentY(0.23), width:CANVAS_WIDTH-2*TEMPLATE_MARGIN, height:90, content:_textHtml(title||'',40,'normal',rs.ink)}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN*2, y:percentY(0.48), width:CANVAS_WIDTH-4*TEMPLATE_MARGIN, height:80, content:_textHtml(subtitle||'',18,'normal',rs.ink_secondary)}),
+            _shapeElement({slideType:slideType, x:0, y:CANVAS_HEIGHT-bottomBandHeight, width:CANVAS_WIDTH, height:bottomBandHeight, fill:rs.accent, opacity:0.12})
           ];
         }
 
         function renderTextOnly(slideType, title, subtitle, bullets, style, bodySize) {
+          var rs = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
           bodySize = bodySize || 16;
           var titleSize = bodySize * 1.8;
           var elements = [];
@@ -3798,27 +3967,27 @@
           var bulletsH = (bullets && bullets.length) ? Math.max(120, bullets.length * bodySize * 2.2) : 0;
           var cardH = titleH + subH + bulletsH + 40;
           var startY = percentY(0.08);
-          // 卡片背景
           if (cardH > 0) {
-            elements.push(_shapeElement({slideType:slideType, x:cardX, y:startY, width:cardW, height:cardH, fill:style.surface_card, keypoints:[0.04]}));
+            elements.push(_shapeElement({slideType:slideType, x:cardX, y:startY, width:cardW, height:cardH, fill:rs.card, keypoints:[0.04]}));
           }
           var y = startY + 18;
           if (title) {
-            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:titleSize*1.6, content:_textHtml(title, titleSize, style.titleWeight||'bold', style.ink), lineHeight:1.2}));
+            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:titleSize*1.6, content:_textHtml(title, titleSize, rs.titleWeight||'bold', rs.card_ink), lineHeight:1.2}));
             y += titleSize * 1.8 + 2;
           }
           if (subtitle) {
-            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:bodySize*0.9, content:_textHtml(subtitle, bodySize*0.75, 'normal', style.ink_secondary)}));
+            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:bodySize*0.9, content:_textHtml(subtitle, bodySize*0.75, 'normal', rs.card_ink_secondary)}));
             y += bodySize * 1.2;
           }
           if (bullets && bullets.length) {
             y += 6;
-            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:Math.max(120, bullets.length*bodySize*2.2), content:_bulletHtml(bullets, bodySize, style.ink), lineHeight:1.5}));
+            elements.push(_textElement({slideType:slideType, x:cardX + 18, y:y, width:cardW - 36, height:Math.max(120, bullets.length*bodySize*2.2), content:_bulletHtml(bullets, bodySize, rs.card_ink), lineHeight:1.5}));
           }
           return elements;
         }
 
         function renderThreeColumns(slideType, columns, style) {
+          var rs = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
           var colCount = columns.length;
           var colWidth = (CANVAS_WIDTH-2*TEMPLATE_MARGIN-(colCount-1)*GUTTER_X)/colCount;
           var colHeight = 350;
@@ -3826,15 +3995,16 @@
           return columns.flatMap(function(col, i) {
             var x = TEMPLATE_MARGIN + i*(colWidth+GUTTER_X);
             return [
-              _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:colHeight, fill:style.surface_card}),
-              _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:48, fill:style.primary, keypoints:[0.05]}),
-              _textElement({slideType:slideType, x:x+10, y:startY+5, width:colWidth-20, height:40, content:_textHtml(col.title||'',(style.fsCardTitle||18),'bold','#ffffff'), align:'center'}),
-              _textElement({slideType:slideType, x:x+10, y:startY+55, width:colWidth-20, height:colHeight-60, content:_bulletHtml(col.items||[],(style.fsBody||14),style.ink)})
+              _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:colHeight, fill:rs.card}),
+              _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:48, fill:rs.accent, keypoints:[0.05]}),
+              _textElement({slideType:slideType, x:x+10, y:startY+5, width:colWidth-20, height:40, content:_textHtml(col.title||'',(style.fsCardTitle||18),'bold',readableTextColor(rs.accent, rs.card_ink, '#FFFFFF', '#111111')), align:'center'}),
+              _textElement({slideType:slideType, x:x+10, y:startY+55, width:colWidth-20, height:colHeight-60, content:_bulletHtml(col.items||[],(style.fsBody||14),rs.card_ink)})
             ];
           });
         }
 
         function renderGrid4(slideType, gridData, style) {
+          var rs = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
           var gridWidth = (CANVAS_WIDTH-2*TEMPLATE_MARGIN-GUTTER_X)/2;
           var gridHeight = 195;
           var positions = [
@@ -3846,24 +4016,25 @@
           return positions.map(function(pos, i) {
             var data = gridData[i] || {};
             return [
-              _shapeElement({slideType:slideType, x:pos.x, y:pos.y, width:gridWidth, height:gridHeight, fill:style.surface_card}),
-              _shapeElement({slideType:slideType, x:pos.x, y:pos.y, width:4, height:gridHeight, fill:style.primary}),
-              _textElement({slideType:slideType, x:pos.x+25, y:pos.y+15, width:gridWidth-50, height:35, content:_textHtml(data.title||'',(style.fsCardTitle||18),'bold',style.primary)}),
-              _textElement({slideType:slideType, x:pos.x+25, y:pos.y+55, width:gridWidth-50, height:gridHeight-70, content:_textHtml(data.value||'',(style.fsBody||15),'normal',style.ink)})
+              _shapeElement({slideType:slideType, x:pos.x, y:pos.y, width:gridWidth, height:gridHeight, fill:rs.card}),
+              _shapeElement({slideType:slideType, x:pos.x, y:pos.y, width:4, height:gridHeight, fill:rs.accent}),
+              _textElement({slideType:slideType, x:pos.x+25, y:pos.y+15, width:gridWidth-50, height:35, content:_textHtml(data.title||'',(style.fsCardTitle||18),'bold',rs.accent)}),
+              _textElement({slideType:slideType, x:pos.x+25, y:pos.y+55, width:gridWidth-50, height:gridHeight-70, content:_textHtml(data.value||'',(style.fsBody||15),'normal',rs.card_ink)})
             ];
           }).flat();
         }
 
         function renderDataFocus(slideType, kpi, description, imageUrl, style) {
+          var rs = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
           var startY = percentY(0.24);
           var cardW = CANVAS_WIDTH-2*TEMPLATE_MARGIN;
           var descH = Math.max(60, (description||[]).length * (style.fsBody||15) * 2.2);
           var cardH = 170 + descH;
           var el = [
-            _shapeElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY, width:cardW, height:cardH, fill:style.surface_card, keypoints:[0.04]}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+9, width:cardW, height:35, content:_textHtml((kpi&&kpi.label)||'',(style.fsSub||15),'normal',style.ink_secondary), align:'center'}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+40, width:cardW, height:75, content:_textHtml((kpi&&kpi.value)||'',(style.fsKPI||52),'bold',style.primary), align:'center'}),
-            _textElement({slideType:slideType, x:TEMPLATE_MARGIN+16, y:startY+130, width:cardW-32, height:descH, content:_bulletHtml(description||[],(style.fsBody||15),style.ink)})
+            _shapeElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY, width:cardW, height:cardH, fill:rs.card, keypoints:[0.04]}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+9, width:cardW, height:35, content:_textHtml((kpi&&kpi.label)||'',(style.fsSub||15),'normal',rs.card_ink_secondary), align:'center'}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN, y:startY+40, width:cardW, height:75, content:_textHtml((kpi&&kpi.value)||'',(style.fsKPI||52),'bold',rs.accent), align:'center'}),
+            _textElement({slideType:slideType, x:TEMPLATE_MARGIN+16, y:startY+130, width:cardW-32, height:descH, content:_bulletHtml(description||[],(style.fsBody||15),rs.card_ink)})
           ];
           if (imageUrl) {
             el.push({ type:'image', id:_genId(slideType,'image'), left:75, top:startY+230, width:CANVAS_WIDTH-150, height:160, src:imageUrl, fixedRatio:false, radius:4 });
@@ -3872,33 +4043,36 @@
         }
 
         function renderTimeline(slideType, milestones, style) {
+          var rs = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
           var lineX = percentX(0.2);
           var startY = percentY(0.3);
           var endY = percentY(0.85);
           var spacing = milestones.length > 1 ? (endY-startY)/(milestones.length-1) : 50;
-          var elements = [_lineElement({slideType:slideType, start:[lineX,startY-10], end:[lineX,endY+10], color:'#e0e0e0', style:'dashed'})];
+          var lineColor = readableTextColor(rs.bg, rs.ink_secondary, '#D1D5DB', '#9CA3AF');
+          var elements = [_lineElement({slideType:slideType, start:[lineX,startY-10], end:[lineX,endY+10], color:lineColor, style:'dashed'})];
           milestones.forEach(function(m, i) {
             var nodeY = startY + i*spacing;
             var isCur = m&&m.is_current;
             elements.push(
-              _shapeElement({slideType:slideType, x:lineX-9, y:nodeY-9, width:18, height:18, pathFormula:'roundRect', fill:isCur?style.primary:'#e0e0e0', outline:isCur?{style:'solid',width:2,color:style.primary}:null}),
-              _textElement({slideType:slideType, x:22.5, y:nodeY-15, width:150, height:30, content:_textHtml((m&&m.label)||'',(style.fsSub||14),'bold',isCur?style.primary:'#525252'), align:'right'}),
-              _textElement({slideType:slideType, x:lineX+30, y:nodeY-12, width:700, height:40, content:_textHtml((m&&(m.text||m.event))||'',(style.fsBody||15),isCur?'bold':'normal',style.ink)})
+              _shapeElement({slideType:slideType, x:lineX-9, y:nodeY-9, width:18, height:18, pathFormula:'roundRect', fill:isCur?rs.accent:lineColor, outline:isCur?{style:'solid',width:2,color:rs.accent}:null}),
+              _textElement({slideType:slideType, x:22.5, y:nodeY-15, width:150, height:30, content:_textHtml((m&&m.label)||'',(style.fsSub||14),'bold',isCur?rs.accent:rs.ink_secondary), align:'right'}),
+              _textElement({slideType:slideType, x:lineX+30, y:nodeY-12, width:700, height:40, content:_textHtml((m&&(m.text||m.event))||'',(style.fsBody||15),isCur?'bold':'normal',rs.ink)})
             );
           });
           return elements;
         }
 
         function renderTextLeftChartRight(slideType, title, subtitle, bullets, imageUrl, style) {
+          var rs = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
           var leftX = TEMPLATE_MARGIN, leftW = 440;
           var rightX = leftX+leftW+GUTTER_X, rightW = CANVAS_WIDTH-leftW-2*TEMPLATE_MARGIN-GUTTER_X;
           var cardH = Math.max(200, (bullets||[]).length * (style.fsBody||15) * 2.2 + 140);
           var el = [
-            _shapeElement({slideType:slideType, x:leftX, y:percentY(0.05), width:leftW, height:cardH, fill:style.surface_card, keypoints:[0.04]}),
-            _textElement({slideType:slideType, x:leftX+16, y:percentY(0.08), width:leftW-32, height:50, content:_textHtml(title||'',(style.fsTitle||30),'normal',style.ink)}),
-            _textElement({slideType:slideType, x:leftX+16, y:percentY(0.18), width:leftW-32, height:28, content:_textHtml(subtitle||'',(style.fsSub||16),'normal',style.ink_secondary)}),
-            _lineElement({slideType:slideType, start:[leftX+16, percentY(0.242)], end:[leftX+141, percentY(0.242)], color:style.primary}),
-            _textElement({slideType:slideType, x:leftX+23, y:percentY(0.27), width:leftW-46, height:cardH-160, content:_bulletHtml(bullets||[], (style.fsBody||15), style.ink), lineHeight:1.3})
+            _shapeElement({slideType:slideType, x:leftX, y:percentY(0.05), width:leftW, height:cardH, fill:rs.card, keypoints:[0.04]}),
+            _textElement({slideType:slideType, x:leftX+16, y:percentY(0.08), width:leftW-32, height:50, content:_textHtml(title||'',(style.fsTitle||30),'normal',rs.card_ink)}),
+            _textElement({slideType:slideType, x:leftX+16, y:percentY(0.18), width:leftW-32, height:28, content:_textHtml(subtitle||'',(style.fsSub||16),'normal',rs.card_ink_secondary)}),
+            _lineElement({slideType:slideType, start:[leftX+16, percentY(0.242)], end:[leftX+141, percentY(0.242)], color:rs.accent}),
+            _textElement({slideType:slideType, x:leftX+23, y:percentY(0.27), width:leftW-46, height:cardH-160, content:_bulletHtml(bullets||[], (style.fsBody||15), rs.card_ink), lineHeight:1.3})
           ];
           if (imageUrl) {
             el.push({ type:'image', id:_genId(slideType,'image'), left:rightX, top:percentY(0.16), width:rightW, height:345, src:imageUrl, fixedRatio:false, radius:4 });
@@ -3915,6 +4089,7 @@
         }
 
         function renderComparison(slideType, leftData, rightData, style) {
+          var rs = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
           var colWidth = (CANVAS_WIDTH-2*TEMPLATE_MARGIN-GUTTER_X)/2;
           var colHeight = 340;
           var startY = percentY(0.3);
@@ -3922,13 +4097,13 @@
           var rightX = TEMPLATE_MARGIN+colWidth+GUTTER_X;
           var renderCol = function(x, data, accentColor) {
             return [
-              _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:colHeight, fill:style.surface_card}),
+              _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:colHeight, fill:rs.card}),
               _shapeElement({slideType:slideType, x:x, y:startY, width:colWidth, height:45, fill:accentColor, keypoints:[0.05], opacity:0.12}),
-              _textElement({slideType:slideType, x:x, y:startY+3, width:colWidth, height:39, content:_textHtml((data&&data.title)||'',(style.fsCardTitle||18),'bold',accentColor), align:'center'}),
-              _textElement({slideType:slideType, x:x+10, y:startY+60, width:colWidth-20, height:colHeight-75, content:_bulletHtml((data&&data.items)||[],(style.fsBody||15),style.ink), lineHeight:1.3})
+              _textElement({slideType:slideType, x:x, y:startY+3, width:colWidth, height:39, content:_textHtml((data&&data.title)||'',(style.fsCardTitle||18),'bold',readableTextColor(rs.card, accentColor, '#FFFFFF', accentColor)), align:'center'}),
+              _textElement({slideType:slideType, x:x+10, y:startY+60, width:colWidth-20, height:colHeight-75, content:_bulletHtml((data&&data.items)||[],(style.fsBody||15),rs.card_ink), lineHeight:1.3})
             ];
           };
-          return [].concat(renderCol(leftX,leftData,style.primary), renderCol(rightX,rightData,'#24a148'));
+          return [].concat(renderCol(leftX,leftData,rs.accent), renderCol(rightX,rightData,'#24a148'));
         }
 
         // ========== convertToPPTistFormat（重构版）==========
@@ -3936,20 +4111,21 @@
           var designSpec = outline?.design_spec || {};
           var styleId = designSpec.style_id || 'ibm_carbon';
           var style = PPT_STYLE_PRESETS[styleId] || PPT_STYLE_PRESETS.ibm_carbon;
+          var renderThemeStyle = buildRenderStyle(style, style.coverIsDark ? 'dark' : 'light');
 
           var themeColors = [
-            designSpec.theme_color || style.primary,
+            designSpec.theme_color || renderThemeStyle.accent,
             designSpec.accent_color || '#8B5CF6',
-            designSpec.text_main || style.ink,
-            designSpec.text_sub || style.ink_secondary,
+            designSpec.text_main || renderThemeStyle.ink,
+            designSpec.text_sub || renderThemeStyle.ink_secondary,
             designSpec.border_color || '#E2E8F0',
-            designSpec.card_color || style.surface_card
+            designSpec.card_color || renderThemeStyle.card
           ];
 
           var theme = {
-            backgroundColor: designSpec.bg_color || style.canvas,
+            backgroundColor: designSpec.bg_color || renderThemeStyle.bg,
             themeColors: themeColors,
-            fontColor: designSpec.text_main || style.ink,
+            fontColor: designSpec.text_main || renderThemeStyle.ink,
             fontName: (designSpec.font_family || style.fontFamily || 'Microsoft YaHei').split(',')[0].trim()
           };
 
@@ -3963,22 +4139,18 @@
             var subtitle = slots.subtitle || page.subtitle || '';
             var slideType = 'slide' + idx;
             var coverMode = style.coverIsDark ? 'dark' : 'light';
-            // 统一字号系统：从 design_spec 取，14-22 范围保护
-            var fsBody = Math.max(14, Math.min(22, Number(designSpec.body_font_size) || 18));
-            var fsTitle = Math.round(fsBody * 1.7);
-            var fsSub = Math.round(fsBody * 0.88);
-            var fsKPI = Math.round(fsBody * 2.8);
-            var fsCardTitle = Math.round(fsBody * 1.2);
-            // 注入字号到 style 对象，供 render 函数读取
-            style.fsBody = fsBody;
-            style.fsTitle = fsTitle;
-            style.fsSub = fsSub;
-            style.fsKPI = fsKPI;
-            style.fsCardTitle = fsCardTitle;
+            var itemCount = extractExactContentFromSlots(layout, slots).length || 1;
+            var typo = calcTypography(layout, itemCount, designSpec.density || style.density || 'medium');
+            style.fsBody = typo.body;
+            style.fsTitle = typo.title;
+            style.fsSub = typo.subtitle;
+            style.fsKPI = typo.kpi;
+            style.fsCardTitle = typo.cardTitle;
+            style.fsTimelineLabel = typo.timelineLabel;
             var elements = [];
 
-            var bodySize = fsBody;
-            var titleSize = Math.round(bodySize * 1.8);
+            var bodySize = typo.body;
+            var titleSize = typo.title;
 
             // 从 slots 中提取图片 URL
             var imageUrl = '';
@@ -4057,7 +4229,6 @@
         function applyPPTistResultToBroadcast(result) {
           if (!result || !Array.isArray(result.slides) || !result.slides.length) return false;
 
-          // HTML 转纯文本辅助函数
           const htmlToPlainText = (html = '') => String(html)
             .replace(/<li[^>]*>/gi, '• ')
             .replace(/<\/li>/gi, '\n')
@@ -4070,7 +4241,6 @@
             .replace(/\n{2,}/g, '\n')
             .trim();
 
-          // 从 elements 中提取所有文本（用于播报翻页节点）
           const extractAllText = (elements) => {
             if (!Array.isArray(elements)) return '';
             return elements
@@ -4080,7 +4250,6 @@
               .join('；');
           };
 
-          // 从 elements 中找到第一个文本元素作为标题
           const extractTitle = (elements, fallback) => {
             if (!Array.isArray(elements)) return fallback;
             const firstText = elements.find(el => el.type === 'text');
@@ -4089,12 +4258,45 @@
             return text || fallback;
           };
 
-          const pageData = result.slides.map((slide, index) => {
-            const elements = slide?.elements || [];
-            const titleText = extractTitle(elements, slide?.name || `第 ${index + 1} 页`);
-            const allText = extractAllText(elements);
+          const extractSubtitle = (elements) => {
+            if (!Array.isArray(elements)) return '';
+            const texts = elements
+              .filter(el => el.type === 'text')
+              .map(el => htmlToPlainText(el.content || ''))
+              .filter(Boolean);
+            return texts[1] || '';
+          };
 
-            // page_image 优先用 PPTist 快照/缩略图
+          const splitPageText = (text = '') => String(text)
+            .split(/[；\n]/)
+            .map(s => s.replace(/^•\s*/, '').trim())
+            .filter(Boolean);
+
+          const rebuildSlotsFromPPTist = (slide) => {
+            const elements = slide?.elements || [];
+            const title = extractTitle(elements, slide?.name || '');
+            const subtitle = extractSubtitle(elements);
+            const allText = extractAllText(elements);
+            return {
+              title,
+              subtitle,
+              bullets: splitPageText(allText).filter(item => item !== title && item !== subtitle)
+            };
+          };
+
+          const inferLayoutFromSlide = (slide) => {
+            return slide?.layout_style || 'text_only';
+          };
+
+          const pageData = result.slides.map((slide, index) => {
+            const extracted = {
+              title: extractTitle(slide?.elements || [], slide?.name || `第 ${index + 1} 页`),
+              subtitle: extractSubtitle(slide?.elements || []),
+              allText: extractAllText(slide?.elements || []),
+              bullets: splitPageText(extractAllText(slide?.elements || [])),
+              layout_style: inferLayoutFromSlide(slide),
+              slots: rebuildSlotsFromPPTist(slide)
+            };
             const snapshotUrl = slide?.snapshot || slide?.thumbnail || slide?.previewImage || '';
             const bgUrl = slide?.background?.type === 'image' ? (slide.background.image?.src || '') : '';
             const imageUrl = snapshotUrl || bgUrl;
@@ -4105,14 +4307,18 @@
 
             return {
               page_num: index + 1,
-              page_title: titleText,
-              page_text: allText,
+              page_title: extracted.title,
+              page_text: extracted.allText,
               page_image: img,
               page_image_url: imageUrl,
-              layout_style: slide.layout_style || 'text_only',
+              layout_style: extracted.layout_style,
+              thumbnail: snapshotUrl,
+              background: slide.background || null,
+              elements: slide.elements || [],
               inline_image_url: slide.inline_image_url || null,
               inline_image_position: slide.inline_image_position || null,
-              pptistSlide: slide
+              pptistSlide: slide,
+              extracted
             };
           });
 
@@ -4122,19 +4328,20 @@
           pptConfig.pptId = 'pptist-edited-' + Date.now();
           pptConfig.pptTitle = result.title || 'PPTist 编辑结果';
           pptConfig.isLocal = false;
+          pptConfig.pptistData = result;
+          pptConfig.renderSource = 'pptist';
 
-          // 同步 aiPPTAssembledPages 用于翻页节点生成
           aiPPTAssembledPages.value = pageData.map((page, idx) => ({
             page_number: idx + 1,
-            title: page.page_title,
-            subtitle: '',
+            title: page.extracted.title,
+            subtitle: page.extracted.subtitle,
+            exact_content: page.extracted.bullets,
             layout_style: page.layout_style,
-            slots: {
-              title: page.page_title,
-              subtitle: '',
-              bullets: page.page_text ? page.page_text.split('；').filter(Boolean) : []
-            },
+            slots: page.extracted.slots,
             background_url: page.page_image_url || '',
+            background: page.background,
+            elements: page.elements,
+            thumbnail: page.thumbnail,
             inline_image_url: page.inline_image_url || null,
             inline_image_position: page.inline_image_position || null,
             pptistSlide: page.pptistSlide
@@ -4169,19 +4376,24 @@
             return;
           }
           const pageData = aiPPTAssembledPages.value.map(p => {
+            const previewUrl = p.thumbnail || p.background_url || '';
             const img = new Image();
             img.crossOrigin = 'anonymous';
-            img.src = p.background_url || '';
+            img.src = previewUrl;
             return {
               ...normalizePageToSlots(p),
               page_num: p.page_number,
               page_title: p.title || p.subtitle || '',
               page_text: [p.title, p.subtitle, ...extractExactContentFromSlots(p.layout_style, p.slots || {})].filter(Boolean).join('；'),
               page_image: img,
-              page_image_url: p.background_url || '',
+              page_image_url: previewUrl,
               layout_style: p.layout_style || 'content',
+              background: p.background || null,
+              elements: p.elements || [],
+              thumbnail: p.thumbnail || '',
               inline_image_url: p.inline_image_url || null,
-              inline_image_position: p.inline_image_position || null
+              inline_image_position: p.inline_image_position || null,
+              pptistSlide: p.pptistSlide || null
             };
           });
           
@@ -4191,6 +4403,7 @@
           pptConfig.pptId = 'ai-generated-' + Date.now();
           pptConfig.pptTitle = aiPPTTopic.value || 'AI生成的PPT';
           pptConfig.isLocal = false;
+          pptConfig.renderSource = 'assembled';
           
           const imagePromises = pageData.flatMap(p => {
             const tasks = [new Promise((resolve) => {
@@ -4235,6 +4448,37 @@
           }
           addLog('📤 正在向 PPTist 请求当前编辑数据...', 'info');
           iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, '*');
+        }
+
+        async function triggerPPTistExport() {
+          addLog('📦 正在生成 PPTX 文件...', 'info');
+          showLoading('正在生成 PPTX...');
+          try {
+            const resp = await fetch(API_BASE_URL + '/ppt/export-from-outline', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                outline: aiPPTOutline.value,
+                pages: aiPPTAssembledPages.value,
+                design_spec: aiPPTOutline.value?.design_spec || {},
+                title: aiPPTTopic.value || 'AI生成的PPT',
+              }),
+            });
+            if (!resp.ok) throw new Error('导出失败');
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = (aiPPTTopic.value || 'presentation') + '.pptx';
+            a.click();
+            URL.revokeObjectURL(url);
+            addLog('✅ PPTX 下载完成', 'success');
+          } catch (e) {
+            addLog('❌ PPTX 导出失败: ' + e.message, 'error');
+            showToast('PPTX 导出失败，请用编辑器内导出', 'error');
+          } finally {
+            hideLoading();
+          }
         }
 
         // 日志工具
@@ -5796,13 +6040,40 @@ ${sentencesList}
               }
             }
             if (event.data?.type === 'PPTIST_READY') {
+              if (!aiPPTAssembledPages.value.length) {
+                console.warn('[Parent] PPTIST_READY received but aiPPTAssembledPages is empty, cannot send data');
+                return;
+              }
               const iframe = pptistFrame.value;
-              if (!iframe?.contentWindow || event.source !== iframe.contentWindow) return;
-              if (!aiPPTAssembledPages.value.length) return;
+              if (!iframe?.contentWindow) {
+                console.warn('[Parent] PPTIST_READY received but iframe.contentWindow is null');
+                return;
+              }
               const pptistData = convertToPPTistFormat(aiPPTOutline.value, aiPPTAssembledPages.value);
               console.log('[Parent] sending LOAD_PPT_DATA, slides:', pptistData.slides.length, 'first slide elements:', pptistData.slides[0]?.elements?.length);
               iframe.contentWindow.postMessage({ type: 'LOAD_PPT_DATA', data: pptistData }, '*');
               addLog('✅ PPTist 编辑器就绪，已发送 PPT 数据', 'success');
+            }
+            // PPTist 日志上报 → 收集到面板
+            if (event.data?.type === 'PPTIST_LOG') {
+              const entry = event.data?.entry;
+              if (!entry) return;
+              // 所有级别都打到宿主 console（F12 直接看）
+              const fn = entry.level === 'error' || entry.level === 'fatal' ? console.error :
+                         entry.level === 'warn' ? console.warn : console.log;
+              fn(`[PPTist:${entry.level.toUpperCase()}] ${entry.event}`, entry.payload || '');
+              // 环形缓冲：最多 100 条
+              if (pptistLogs.value.length >= 100) pptistLogs.value.shift();
+              pptistLogs.value.push(entry);
+              if (entry.level === 'error' || entry.level === 'fatal') {
+                pptistLogErrorCount.value++;
+                addLog(`⚠️ PPTist ${entry.level}: ${entry.event}`, 'error');
+              }
+              // 自动滚动
+              nextTick(() => {
+                const el = pptistLogContainer.value;
+                if (el) el.scrollTop = el.scrollHeight;
+              });
             }
           });
           // Bug1修复: 预览弹窗打开时自动渲染 canvas
@@ -5954,7 +6225,8 @@ ${sentencesList}
           handleBulletKeydown, applyToAll, handleOutlineDragStart, handleOutlineDragOver, handleOutlineDrop,
           showToolbar, toolbarX, toolbarY, formatText, adjustSelectionFontSize, handleTextSelection, syncEditingPageState,
           selectImageSlot, getImageStyle, fontStyle, applyFontStyle, resetFontStyle,
-          openInPPTist, confirmPPTistAndBroadcast, convertToPPTistFormat, showPPTistEditor, pptistEditorUrl, pptistFrame, onPPTistFrameLoaded
+          openInPPTist, confirmPPTistAndBroadcast, convertToPPTistFormat, showPPTistEditor, pptistEditorUrl, pptistFrame, onPPTistFrameLoaded, triggerPPTistExport,
+          pptistLogs, pptistLogErrorCount, pptistLogShow, pptistLogFilter, pptistLogContainer, filteredPPTistLogs, logColor, formatPPTistTime, shortPayload
         };
       }
     }).directive('text-fit', vTextFit).mount('#app');
