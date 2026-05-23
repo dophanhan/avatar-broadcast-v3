@@ -2683,10 +2683,10 @@
           qualityChecking.value = true;
           addLog('🔍 正在运行质量检查...', 'info');
           try {
-            const resp = await fetch(API_BASE_URL + '/ai/check-quality', {
+            const resp = await fetch(API_BASE_URL + '/v4', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ task_id: taskId }),
+              body: JSON.stringify({ _action: 'check-quality', task_id: taskId }),
             });
             const data = await resp.json();
             if (data.code === 0 && data.data) {
@@ -4543,10 +4543,10 @@
           // 如果有 task_id，自动保存 PPTist 编辑数据到后端
           if (taskId && pptConfig.pptistData) {
             try {
-              const resp = await fetch(API_BASE_URL + '/pptist/save-current-data', {
+              const resp = await fetch(API_BASE_URL + '/v4', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
+                body: JSON.stringify({ _action: 'save-pptist-data',
                   task_id: taskId,
                   pptist_data: pptConfig.pptistData,
                 }),
@@ -4654,10 +4654,10 @@
         async function _saveAndExportPPTist(taskId) {
           try {
             // 1. 保存编辑数据到后端 OSS
-            const saveResp = await fetch(API_BASE_URL + '/pptist/save-current-data', {
+            const saveResp = await fetch(API_BASE_URL + '/v4', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
+              body: JSON.stringify({ _action: 'save-pptist-data',
                 task_id: taskId,
                 pptist_data: pptConfig.pptistData,
               }),
@@ -4670,10 +4670,10 @@
             }
 
             // 2. 从后端获取导出数据
-            const exportResp = await fetch(API_BASE_URL + '/export/pptist', {
+            const exportResp = await fetch(API_BASE_URL + '/v4', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ task_id: taskId }),
+              body: JSON.stringify({ _action: 'export-pptist', task_id: taskId }),
             });
             const exportData = await exportResp.json();
             if (exportData.code === 0 && exportData.data?.pptist_data) {
@@ -4718,14 +4718,15 @@
         async function _generateStrategyPackage(outline, pageCount) {
           try {
             addLog('📋 V4.0: 正在生成设计策略包...', 'info');
-            const resp = await fetch(API_BASE_URL + '/ai/generate-strategy-package', {
+            const resp = await fetch(API_BASE_URL + '/v4', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
+                _action: 'generate-strategy-package',
                 content_text: config.text,
                 topic: aiPPTTopic.value || '演示文稿',
                 page_count: pageCount,
-                style: aiPPTThemeColor.value === '#1e3a8a' ? 'tech_blue' : 'tech_blue',
+                style: aiPPTTopic.value === '#1e3a8a' ? 'tech_blue' : 'tech_blue',
               }),
             });
             const data = await resp.json();
@@ -4754,7 +4755,7 @@
             _statusPollCount++;
             if (_statusPollCount > 30) { clearInterval(_statusPollTimer); return; }
             try {
-              const resp = await fetch(`${API_BASE_URL}/project/status?task_id=${taskId}`);
+              const resp = await fetch(`${API_BASE_URL}/v4`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({_action:"project-status",task_id:taskId})});
               const data = await resp.json();
               if (data.code === 0 && data.data) {
                 taskStatus.value = data.data;
