@@ -11,7 +11,7 @@
   <script src="https://unpkg.com/vue@3.4.21/dist/vue.global.prod.js"></script>
   <script src="https://unpkg.com/mp4box@0.5.2/dist/mp4box.all.min.js"></script>
   <script type="module">
-    import { PlayerEvents, default as AvatarSDK } from './sdk/avatar-sdk-web/index.js';
+    import { PlayerEvents, default as AvatarSDK } from '/sdk/avatar-sdk-web/index.js';
     window.AVATAR_SDK = { AvatarSDK, PlayerEvents };
     console.log('✅ SDK 模块加载成功:', AvatarSDK);
   </script>
@@ -1286,7 +1286,7 @@
           
           <!-- 左侧：视频容器 -->
           <div class="video-container" ref="videoContainer">
-            <canvas ref="compositeCanvas" :width="canvasSize.width || 1920" :height="canvasSize.height || 1080"></canvas>
+            <canvas ref="compositeCanvas" :width="canvasSize?.width || 1920" :height="canvasSize?.height || 1080"></canvas>
             <button class="fullscreen-btn" @click="toggleFullscreen">
               <span v-if="!isFullscreen">⛶ 全屏</span><span v-else>⛶ 退出</span>
             </button>
@@ -2638,12 +2638,11 @@
         const editingSlideIdx = ref(null);    // 正在编辑的页面索引
         const aiPPTThemeColor = ref('#1e3a8a');  // 后端返回的 theme_color
         const showPPTistEditor = ref(false);
-        const PPTIST_EDITOR_URL = (() => {
-          // 使用当前部署的同域 editor，避免加载 master 分支旧版本
-          const base = window.location.origin;
-          return base + '/editor/';
-        })();
-        const pptistEditorUrl = ref(PPTIST_EDITOR_URL);
+        const pptistEditorUrl = ref(`${window.location.origin}/editor/`);
+        function getPPTistOrigin() {
+          try { return new URL(pptistEditorUrl.value, window.location.href).origin; }
+          catch (e) { return window.location.origin; }
+        }
         const pptistFrame = ref(null);
         const pptistFrameLoaded = ref(false);
         // V4.0: 任务状态 + 导出追踪
@@ -4674,7 +4673,7 @@
             return;
           }
           addLog('📤 正在向 PPTist 请求当前编辑数据...', 'info');
-          iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, '*');
+          iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, getPPTistOrigin());
         }
 
         // V4.0: PPTIST_CURRENT_DATA / PPT_DATA_EXPORTED 消息处理增强
@@ -4705,7 +4704,7 @@
                   const iframe = pptistFrame.value;
                   if (iframe?.contentWindow) {
                     addLog('📤 已同步，正在触发 PPTist 内置导出...', 'info');
-                    iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_EXPORT' }, '*');
+                    iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_EXPORT' }, getPPTistOrigin());
                   }
                   // 超时回退
                   setTimeout(async () => {
@@ -4746,7 +4745,7 @@
             if (iframe?.contentWindow) {
               addLog('📤 同步 PPTist 编辑数据...', 'info');
               pptistExportPending.value = true;
-              iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, '*');
+              iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, getPPTistOrigin());
               // PPTIST_CURRENT_DATA 回调里会调 save-pptist-data，然后再触发 REQUEST_PPTIST_EXPORT
               return;
             }
@@ -4831,7 +4830,7 @@
               addLog('📦 准备下载编辑后的 PPTX...', 'info');
               const iframe = pptistFrame.value;
               if (iframe?.contentWindow) {
-                iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_EXPORT' }, '*');
+                iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_EXPORT' }, getPPTistOrigin());
               } else {
                 // 回退：下载原始 generated PPTX
                 addLog('⚠️ 编辑器不可用，返回生成版 PPTX', 'warn');
@@ -6481,6 +6480,7 @@ ${sentencesList}
           // 监听播报模式切换
           watch(() => usePPT.value, updateAIGenerateButtonState, { immediate: true });
           window.addEventListener('message', (event) => {
+            if (event.origin !== getPPTistOrigin()) return;
             // V4.0: PPTIST_CURRENT_DATA → 走保存+播报同步
             if (event.data?.type === 'PPTIST_CURRENT_DATA') {
               _onPPTistDataReceived(event.data.data, false);
@@ -6501,7 +6501,7 @@ ${sentencesList}
               }
               const pptistData = convertToPPTistFormat(aiPPTOutline.value, aiPPTAssembledPages.value);
               console.log('[Parent] sending LOAD_PPT_DATA, slides:', pptistData.slides.length, 'first slide elements:', pptistData.slides[0]?.elements?.length);
-              iframe.contentWindow.postMessage({ type: 'LOAD_PPT_DATA', data: pptistData }, '*');
+              iframe.contentWindow.postMessage({ type: 'LOAD_PPT_DATA', data: pptistData }, getPPTistOrigin());
               addLog('✅ PPTist 编辑器就绪，已发送 PPT 数据', 'success');
             }
             // PPTist 日志上报 → 收集到面板
