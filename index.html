@@ -2732,6 +2732,22 @@
             qualityChecking.value = false;
           }
         }
+
+        // V4: 保存 render_model 到后端
+        async function saveRenderModel(taskId, renderModel) {
+          if (!taskId || !renderModel) return;
+          try {
+            const resp = await fetch(API_BASE_URL + '/v4', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ _action: 'save-render-model', task_id: taskId, render_model: renderModel }),
+            });
+            const data = await resp.json();
+            if (data.code === 0) {
+              addLog('💾 render_model 已保存 (v' + (data.data?.render_model_version || '?') + ')', 'success');
+            }
+          } catch (e) { addLog('⚠️ render_model 保存失败: ' + e.message, 'warn'); }
+        }
         // Bug3+4: 全局字体样式
         const fontStyle = reactive({
           titleSize: 36,
@@ -3635,6 +3651,13 @@
             const fail = aiPPTBackgrounds.value.filter(bg => bg.status === 'failed').length;
             addLog(`✅ 生成完成，${fail} 失败`, fail > 0 ? 'warn' : 'success');
             showToast(`PPT 组装完成`, fail > 0 ? 'warn' : 'success');
+            // V4: 组装后自动保存 render_model
+            if (currentTaskId.value) {
+              await saveRenderModel(currentTaskId.value, {
+                pages: aiPPTAssembledPages.value,
+                source: 'assembled',
+              });
+            }
           } catch (e) {
             addLog(`❌ 生成失败: ${e.message}`, 'error');
             showToast(`生成失败: ${e.message}`, 'error');
@@ -4677,6 +4700,21 @@
               if (result.code === 0) {
                 addLog('💾 PPTist 编辑数据已自动保存至云端', 'success');
                 pptistDataVersion.value = result.data?.pptist_data_version || 0;
+                // 如果是从导出按钮触发的同步（pptistExportPending=true），继续触发导出
+                if (pptistExportPending.value) {
+                  const iframe = pptistFrame.value;
+                  if (iframe?.contentWindow) {
+                    addLog('📤 已同步，正在触发 PPTist 内置导出...', 'info');
+                    iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_EXPORT' }, '*');
+                  }
+                  // 超时回退
+                  setTimeout(async () => {
+                    if (pptistExportPending.value) {
+                      addLog('⚠️ PPTist 导出超时，回退后端导出', 'warn');
+                      await _fallbackExportPPTX();
+                    }
+                  }, 15000);
+                }
               }
             } catch (e) {
               addLog('⚠️ 自动保存失败: ' + e.message, 'warn');
@@ -4704,28 +4742,20 @@
           showLoading('正在导出 PPTX...');
 
           try {
-            // 1. 优先尝试 PPTist 内置导出（编辑器原生格式）
+            // 优先：导出前强制同步一次编辑器最新数据
             if (iframe?.contentWindow) {
-              addLog('📤 正在通过 PPTist 编辑器导出...', 'info');
-              iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_EXPORT' }, '*');
-              // PPTist 会通过 PPT_DATA_EXPORTED 消息返回 blob/base64
-              // 设置超时回退
-              setTimeout(async () => {
-                if (pptistExportPending.value) {
-                  addLog('⚠️ PPTist 编辑器导出超时，回退到后端导出', 'warn');
-                  await _fallbackExportPPTX();
-                }
-              }, 15000);
+              addLog('📤 同步 PPTist 编辑数据...', 'info');
               pptistExportPending.value = true;
+              iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, '*');
+              // PPTIST_CURRENT_DATA 回调里会调 save-pptist-data，然后再触发 REQUEST_PPTIST_EXPORT
               return;
             }
-            // 2. 编辑器不可用时：后端导出
+            // 编辑器不可用：直接后端导出
             await _fallbackExportPPTX();
           } catch (e) {
             addLog('❌ PPTX 导出失败: ' + e.message, 'error');
             showToast('PPTX 导出失败，请用编辑器内导出', 'error');
-          } finally {
-            if (!pptistExportPending.value) hideLoading();
+            hideLoading();
           }
         }
 
@@ -4842,7 +4872,6 @@
           a.href = url; a.download = (aiPPTTopic.value || 'presentation') + '.pptx';
           a.click(); URL.revokeObjectURL(url);
           addLog('✅ PPTX 已下载', 'success');
-          }
         }
 
         // ── V4.0: 自动生成策略包 ──
