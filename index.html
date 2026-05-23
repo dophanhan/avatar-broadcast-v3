@@ -4542,6 +4542,33 @@
           } finally { chartApplying.value = false; }
         }
 
+        // V4.0: 处理 PPTist 实际导出文件
+        function _handlePPTistExportedFile(payload) {
+          pptistExportPending.value = false;
+          hideLoading();
+          const data = payload.data || payload;
+          if (data?.downloadUrl) {
+            window.open(data.downloadUrl, '_blank');
+            addLog('✅ PPTX 已通过 PPTist 导出', 'success');
+            return;
+          }
+          if (data?.base64) {
+            try {
+              const raw = data.base64.includes(',') ? data.base64.split(',')[1] : data.base64;
+              const bytes = Uint8Array.from(atob(raw), c => c.charCodeAt(0));
+              const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url; a.download = (aiPPTTopic.value || 'presentation') + '.pptx';
+              a.click(); URL.revokeObjectURL(url);
+              addLog('✅ PPTX 已下载', 'success');
+              return;
+            } catch (e) { addLog('⚠️ base64解码失败: ' + e.message, 'warn'); }
+          }
+          addLog('⚠️ PPTist 导出格式无法识别，回退后端', 'warn');
+          _fallbackExportPPTX();
+        }
+
         async function useGeneratedPPTForBroadcast() {
           showLoading('正在将PPT灌入数字人导播台...');
           addLog('🎬 使用 AI 组装后的 PPT 进行播报...', 'info');
@@ -4708,11 +4735,9 @@
           const taskId = currentTaskId.value;
 
           if (taskId && pptConfig.pptistData) {
-            // V4.0: 有 task_id + PPTist 编辑数据 → 通过新桥接导出
             addLog('📤 V4.0 导出: 使用 PPTist 编辑数据', 'info');
             await _saveAndExportPPTist(taskId);
           } else {
-            // 旧路径：/ppt/export-from-outline（返回 download_url JSON，非 blob）
             addLog('📤 使用后端 /ppt/export-from-outline 导出', 'info');
             const resp = await fetch(API_BASE_URL + '/ppt/export-from-outline', {
               method: 'POST',
@@ -4724,23 +4749,23 @@
                 title: aiPPTTopic.value || 'AI生成的PPT',
               }),
             });
-            const data = await resp.json();
-            if (data.code === 0 && data.data?.download_url) {
-              window.open(data.data.download_url, '_blank');
-              addLog('✅ PPTX 已生成，点击链接下载', 'success');
-            } else if (!resp.ok) {
-              throw new Error(data.msg || '导出失败');
-            } else {
-              // 兼容：如果后端返回的不是 JSON
-              const blob = await resp.blob();
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = (aiPPTTopic.value || 'presentation') + '.pptx';
-              a.click();
-              URL.revokeObjectURL(url);
-              addLog('✅ PPTX 下载完成', 'success');
-            }
+            const blob = await resp.blob();
+            const text = await blob.text();
+            try {
+              const data = JSON.parse(text);
+              if (data.code === 0 && data.data?.download_url) {
+                window.open(data.data.download_url, '_blank');
+                addLog('✅ PPTX 已生成，点击链接下载', 'success');
+                return;
+              }
+            } catch {}
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = (aiPPTTopic.value || 'presentation') + '.pptx';
+            a.click();
+            URL.revokeObjectURL(url);
+            addLog('✅ PPTX 下载完成', 'success');
           }
           hideLoading();
         }
@@ -4802,10 +4827,21 @@
               title: aiPPTTopic.value || 'AI生成的PPT',
             }),
           });
-          const data = await resp.json();
-          if (data.code === 0 && data.data?.download_url) {
-            window.open(data.data.download_url, '_blank');
-            addLog('✅ 已生成 PPTX 下载链接', 'success');
+          const blob = await resp.blob();
+          const text = await blob.text();
+          try {
+            const data = JSON.parse(text);
+            if (data.code === 0 && data.data?.download_url) {
+              window.open(data.data.download_url, '_blank');
+              addLog('✅ 已生成 PPTX 下载链接', 'success');
+              return;
+            }
+          } catch {}
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = (aiPPTTopic.value || 'presentation') + '.pptx';
+          a.click(); URL.revokeObjectURL(url);
+          addLog('✅ PPTX 已下载', 'success');
           }
         }
 
@@ -4818,10 +4854,11 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 _action: 'generate-strategy-package',
+                outline: outline,
                 content_text: config.text,
                 topic: aiPPTTopic.value || '演示文稿',
                 page_count: pageCount,
-                style: aiPPTTopic.value === '#1e3a8a' ? 'tech_blue' : 'tech_blue',
+                style: 'tech_blue',
               }),
             });
             const data = await resp.json();
@@ -6415,13 +6452,13 @@ ${sentencesList}
           // 监听播报模式切换
           watch(() => usePPT.value, updateAIGenerateButtonState, { immediate: true });
           window.addEventListener('message', (event) => {
-            // V4.0: PPTIST_CURRENT_DATA → 走新的保存+导出闭环
+            // V4.0: PPTIST_CURRENT_DATA → 走保存+播报同步
             if (event.data?.type === 'PPTIST_CURRENT_DATA') {
               _onPPTistDataReceived(event.data.data, false);
             }
-            // V4.0: PPT_DATA_EXPORTED → PPTist 内置导出结果
+            // V4.0: PPT_DATA_EXPORTED → PPTist 内置导出结果，直接下载文件
             if (event.data?.type === 'PPT_DATA_EXPORTED') {
-              _onPPTistDataReceived(event.data.data, true);
+              _handlePPTistExportedFile(event.data);
             }
             if (event.data?.type === 'PPTIST_READY') {
               if (!aiPPTAssembledPages.value.length) {
