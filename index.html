@@ -4239,6 +4239,69 @@
           return [].concat(renderCol(leftX,leftData,rs.accent), renderCol(rightX,rightData,'#24a148'));
         }
 
+        // ========== PPTist 数据归一化 ==========
+        function normalizePPTistDataForEditor(data) {
+          const theme = data?.theme || {};
+          const safeThemeColors = Array.isArray(theme.themeColors) && theme.themeColors.length
+            ? theme.themeColors : ['#2563EB','#8B5CF6','#0F172A','#64748B','#E2E8F0','#FFFFFF'];
+          const slides = Array.isArray(data?.slides) ? data.slides : [];
+          return {
+            id: data?.id || `ppt-${Date.now()}`,
+            title: data?.title || 'AI生成演示文稿',
+            width: Number(data?.width) || 1000,
+            height: Number(data?.height) || 562.5,
+            theme: { ...theme, themeColors: safeThemeColors,
+              backgroundColor: theme.backgroundColor || '#FFFFFF',
+              fontColor: theme.fontColor || '#0F172A',
+              fontName: theme.fontName || 'Microsoft YaHei' },
+            slides: slides.map((slide, idx) => normalizePPTistSlide(slide, idx, theme)),
+          };
+        }
+        function normalizePPTistSlide(slide = {}, idx = 0, theme = {}) {
+          const elements = Array.isArray(slide.elements) ? slide.elements : [];
+          return {
+            ...slide,
+            id: slide.id || `slide-${idx}`,
+            name: slide.name || `第 ${idx + 1} 页`,
+            background: normalizePPTistBackground(slide.background, theme),
+            elements: elements.map((el, ei) => normalizePPTistElement(el, idx, ei, theme)).filter(Boolean),
+            animations: Array.isArray(slide.animations) ? slide.animations : [],
+            turnings: Array.isArray(slide.turnings) ? slide.turnings : [],
+            notes: typeof slide.notes === 'string' ? slide.notes : '',
+            remark: typeof slide.remark === 'string' ? slide.remark : '',
+          };
+        }
+        function normalizePPTistBackground(bg, theme = {}) {
+          if (!bg) return { type: 'solid', color: theme.backgroundColor || '#FFFFFF' };
+          if (typeof bg === 'string') return { type: 'solid', color: bg };
+          if (bg.type === 'image') return { type: 'image', image: { src: bg.image?.src || bg.src || bg.url || '', size: bg.image?.size || 'cover' } };
+          return { type: bg.type || 'solid', color: bg.color || theme.backgroundColor || '#FFFFFF', ...bg };
+        }
+        function normalizePPTistElement(el, slideIdx, elIdx, theme = {}) {
+          if (!el || typeof el !== 'object') return null;
+          const type = el.type || 'text';
+          const base = { ...el, id: el.id || `el-${slideIdx}-${elIdx}`, type,
+            left: Number(el.left ?? el.x ?? 0), top: Number(el.top ?? el.y ?? 0),
+            width: Number(el.width ?? el.w ?? 100), height: Number(el.height ?? el.h ?? 40),
+            rotate: Number(el.rotate || 0),
+            animations: Array.isArray(el.animations) ? el.animations : [],
+            keypoints: Array.isArray(el.keypoints) ? el.keypoints : [],
+            groupIds: Array.isArray(el.groupIds) ? el.groupIds : [] };
+          if (type === 'text') return { ...base,
+            content: String(el.content ?? el.text ?? ''),
+            defaultFontName: el.defaultFontName || theme.fontName || 'Microsoft YaHei',
+            defaultColor: el.defaultColor || el.color || theme.fontColor || '#0F172A',
+            lineHeight: Number(el.lineHeight || 1.2) };
+          if (type === 'image') return { ...base,
+            src: el.src || el.url || el.image_url || el.imageUrl || '',
+            fixedRatio: el.fixedRatio !== false };
+          if (type === 'shape') return { ...base,
+            shape: el.shape || el.shapeType || 'rect',
+            fill: el.fill || el.style?.fill || '#FFFFFF',
+            outline: el.outline || { color: el.stroke || '#E2E8F0', width: Number(el.strokeWidth || 0), style: 'solid' } };
+          return base;
+        }
+
         // ========== convertToPPTistFormat（重构版）==========
         function convertToPPTistFormat(outline, pages) {
           var designSpec = outline?.design_spec || {};
@@ -4676,8 +4739,7 @@
           iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, getPPTistOrigin());
         }
 
-        // V4.0: PPTIST_CURRENT_DATA / PPT_DATA_EXPORTED 消息处理增强
-        // 在 applyPPTistResultToBroadcast 之后，自动保存到后端 + 处理导出
+        // V4.1: PPTIST_CURRENT_DATA → 保存到后端 + 如果需要导出则触发后端导出
         async function _onPPTistDataReceived(data, isExport) {
           const success = applyPPTistResultToBroadcast(data);
           if (!success) return;
@@ -4699,32 +4761,16 @@
               if (result.code === 0) {
                 addLog('💾 PPTist 编辑数据已自动保存至云端', 'success');
                 pptistDataVersion.value = result.data?.pptist_data_version || 0;
-                // 如果是从导出按钮触发的同步（pptistExportPending=true），继续触发导出
-                if (pptistExportPending.value) {
-                  const iframe = pptistFrame.value;
-                  if (iframe?.contentWindow) {
-                    addLog('📤 已同步，正在触发 PPTist 内置导出...', 'info');
-                    iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_EXPORT' }, getPPTistOrigin());
-                  }
-                  // 超时回退
-                  setTimeout(async () => {
-                    if (pptistExportPending.value) {
-                      addLog('⚠️ PPTist 导出超时，回退后端导出', 'warn');
-                      await _fallbackExportPPTX();
-                    }
-                  }, 15000);
-                }
               }
             } catch (e) {
               addLog('⚠️ 自动保存失败: ' + e.message, 'warn');
             }
           }
 
-          if (isExport) {
-            // PPTist 内置导出结果
+          // V4.1: 导出链路改为后端生成 PPTX
+          if (pptistExportPending.value) {
             pptistExportPending.value = false;
-            hideLoading();
-            addLog('✅ PPTX 已通过 PPTist 编辑器导出', 'success');
+            await _backendExportPPTX(taskId);
           }
 
           showPPTistEditor.value = false;
@@ -4732,33 +4778,103 @@
           addLog('✅ 已在编辑器中精修完成，已同步至播报流程', 'success');
         }
 
-        // ── V4.0: PPTist 导出闭环修复 ──
-        // 策略：先在 PPTist 内导出（编辑器原生 exportPPTX），
-        // 同时把编辑数据保存到后端 OSS（source_of_truth 切换）
+        // ── V4.1: PPTist 导出 ──
+        // 新策略：PPTist 只负责编辑返回 JSON，后端负责生成 PPTX
         async function triggerPPTistExport() {
-          const iframe = pptistFrame.value;
           addLog('📦 正在准备导出 PPTX...', 'info');
           showLoading('正在导出 PPTX...');
 
           try {
-            // 优先：导出前强制同步一次编辑器最新数据
+            const iframe = pptistFrame.value;
+            const taskId = currentTaskId.value;
+
+            // 优先：从编辑器同步最新数据，再后端导出
             if (iframe?.contentWindow) {
               addLog('📤 同步 PPTist 编辑数据...', 'info');
               pptistExportPending.value = true;
-              iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, getPPTistOrigin());
-              // PPTIST_CURRENT_DATA 回调里会调 save-pptist-data，然后再触发 REQUEST_PPTIST_EXPORT
+              iframe.contentWindow.postMessage(
+                { type: 'REQUEST_PPTIST_CURRENT_DATA', reason: 'export' },
+                getPPTistOrigin()
+              );
               return;
             }
-            // 编辑器不可用：直接后端导出
-            await _fallbackExportPPTX();
+
+            // 编辑器不可用：直接用已保存的 render_model 或 pptist_data 后端导出
+            if (taskId) {
+              await _backendExportPPTX(taskId);
+            } else {
+              addLog('⚠️ 无 task_id，回退旧导出路径', 'warn');
+              await _downloadFromOldExport();
+            }
           } catch (e) {
             addLog('❌ PPTX 导出失败: ' + e.message, 'error');
-            showToast('PPTX 导出失败，请用编辑器内导出', 'error');
+            showToast('PPTX 导出失败', 'error');
             hideLoading();
           }
         }
 
+        // V4.1: 后端导出核心函数（export-native-pptx → export-snapshot-pptx → 旧路径）
+        async function _backendExportPPTX(taskId) {
+          posthog.capture('export_pptx_attempt', { step: '1_native', source: pptConfig.pptistData ? 'pptist_data' : 'render_model' });
+          addLog(`📤 /v4 export-native-pptx (source=${pptConfig.pptistData ? 'pptist_data' : 'render_model'})`, 'info');
+
+          try {
+            // Step 1: 尝试 export-native-pptx
+            const resp = await fetch(API_BASE_URL + '/v4', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                _action: 'export-native-pptx',
+                task_id: taskId,
+                source: 'pptist_data',
+              }),
+            });
+            const data = await resp.json();
+
+            if (data.code === 0 && data.data?.download_url) {
+              window.open(data.data.download_url, '_blank');
+              addLog('✅ PPTX 导出成功 (native)', 'success');
+              hideLoading();
+              return;
+            }
+
+            addLog('⚠️ export-native-pptx 失败: ' + (data.msg || '无下载链接'), 'warn');
+          } catch (e) {
+            addLog('⚠️ export-native-pptx 异常: ' + e.message, 'warn');
+          }
+
+          try {
+            // Step 2: fallback export-snapshot-pptx
+            addLog('📤 /v4 export-snapshot-pptx (fallback)', 'info');
+            const resp2 = await fetch(API_BASE_URL + '/v4', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                _action: 'export-snapshot-pptx',
+                task_id: taskId,
+              }),
+            });
+            const data2 = await resp2.json();
+
+            if (data2.code === 0 && data2.data?.download_url) {
+              window.open(data2.data.download_url, '_blank');
+              addLog('✅ PPTX 导出成功 (snapshot)', 'success');
+              hideLoading();
+              return;
+            }
+
+            addLog('⚠️ export-snapshot-pptx 也失败: ' + (data2.msg || '无下载链接'), 'warn');
+          } catch (e2) {
+            addLog('⚠️ export-snapshot-pptx 异常: ' + e2.message, 'warn');
+          }
+
+          // Step 3: 最终 fallback 旧路径
+          addLog('📤 /ppt/export-from-outline (final fallback)', 'info');
+          await _downloadFromOldExport();
+        }
+
         // V4.0: 后端导出回退（兼容旧路径 + 新增 pptist_data 路径）
+        // 注意：此函数 V4.1 已不直接调用，保留兼容
         async function _fallbackExportPPTX() {
           pptistExportPending.value = false;
           const taskId = currentTaskId.value;
@@ -4797,52 +4913,6 @@
             addLog('✅ PPTX 下载完成', 'success');
           }
           hideLoading();
-        }
-
-        // V4.0: 保存 PPTist 编辑数据 + 导出
-        async function _saveAndExportPPTist(taskId) {
-          try {
-            // 1. 保存编辑数据到后端 OSS
-            const saveResp = await fetch(API_BASE_URL + '/v4', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ _action: 'save-pptist-data',
-                task_id: taskId,
-                pptist_data: pptConfig.pptistData,
-              }),
-            });
-            const saveData = await saveResp.json();
-            if (saveData.code !== 0) {
-              addLog('⚠️ PPTist 数据保存失败: ' + (saveData.msg || ''), 'warn');
-            } else {
-              addLog('✅ PPTist 编辑数据已保存 (source_of_truth=pptist_data)', 'success');
-            }
-
-            // 2. 从后端获取导出数据
-            const exportResp = await fetch(API_BASE_URL + '/v4', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ _action: 'export-pptist', task_id: taskId }),
-            });
-            const exportData = await exportResp.json();
-            if (exportData.code === 0 && exportData.data?.pptist_data) {
-              // 有 pptist_data → 尝试让 PPTist 导出
-              addLog('📦 准备下载编辑后的 PPTX...', 'info');
-              const iframe = pptistFrame.value;
-              if (iframe?.contentWindow) {
-                iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_EXPORT' }, getPPTistOrigin());
-              } else {
-                // 回退：下载原始 generated PPTX
-                addLog('⚠️ 编辑器不可用，返回生成版 PPTX', 'warn');
-                _downloadFromOldExport();
-              }
-            } else {
-              _downloadFromOldExport();
-            }
-          } catch (e) {
-            addLog('❌ V4.0 导出失败: ' + e.message, 'error');
-            _downloadFromOldExport();
-          }
         }
 
         async function _downloadFromOldExport() {
@@ -6499,8 +6569,9 @@ ${sentencesList}
                 console.warn('[Parent] PPTIST_READY received but iframe.contentWindow is null');
                 return;
               }
-              const pptistData = convertToPPTistFormat(aiPPTOutline.value, aiPPTAssembledPages.value);
-              console.log('[Parent] sending LOAD_PPT_DATA, slides:', pptistData.slides.length, 'first slide elements:', pptistData.slides[0]?.elements?.length);
+              const rawPPTistData = convertToPPTistFormat(aiPPTOutline.value, aiPPTAssembledPages.value);
+              const pptistData = normalizePPTistDataForEditor(rawPPTistData);
+              console.log('[Parent] sending LOAD_PPT_DATA, slides:', pptistData.slides.length, 'first slide:', pptistData.slides[0]?.id, 'elements:', pptistData.slides[0]?.elements?.length);
               iframe.contentWindow.postMessage({ type: 'LOAD_PPT_DATA', data: pptistData }, getPPTistOrigin());
               addLog('✅ PPTist 编辑器就绪，已发送 PPT 数据', 'success');
             }
