@@ -2638,7 +2638,9 @@
         const editingSlideIdx = ref(null);    // 正在编辑的页面索引
         const aiPPTThemeColor = ref('#1e3a8a');  // 后端返回的 theme_color
         const showPPTistEditor = ref(false);
-        const pptistEditorUrl = ref(`${window.location.origin}/editor/`);
+        // V4.1: cache busting via hash查询参数，避免CDN/浏览器缓存旧版editor子应用
+        const PPTIST_EDITOR_VERSION = 'v=20260524-2';
+        const pptistEditorUrl = ref(`${window.location.origin}/editor/?${PPTIST_EDITOR_VERSION}`);
         function getPPTistOrigin() {
           try { return new URL(pptistEditorUrl.value, window.location.href).origin; }
           catch (e) { return window.location.origin; }
