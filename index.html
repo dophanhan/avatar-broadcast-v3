@@ -4817,7 +4817,7 @@
 
         // V4.1: 后端导出核心函数（export-native-pptx → export-snapshot-pptx → 旧路径）
         async function _backendExportPPTX(taskId) {
-          posthog.capture('export_pptx_attempt', { step: '1_native', source: pptConfig.pptistData ? 'pptist_data' : 'render_model' });
+          window.posthog?.capture?.('export_pptx_attempt', { step: '1_native', source: pptConfig.pptistData ? 'pptist_data' : 'render_model' });
           addLog(`📤 /v4 export-native-pptx (source=${pptConfig.pptistData ? 'pptist_data' : 'render_model'})`, 'info');
 
           try {
