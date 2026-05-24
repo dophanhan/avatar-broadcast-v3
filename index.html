@@ -3922,7 +3922,24 @@
           return `${slideType}_${elementType}_${_elementSeq}`;
         }
         function _textElement({slideType, x, y, width, height, content, fontName='Microsoft YaHei', fontSize=16, fontWeight='normal', color='#161616', align='left', lineHeight=DEFAULT_LINE_HEIGHT, inset=[5,5,5,5]}) {
-          return { type:'text', id:_genId(slideType,'text'), left:x, top:y, width, height, content, defaultFontName:fontName, defaultColor:color, lineHeight, wordSpace:0, paragraphSpace:5, inset };
+          return {
+            type:'text',
+            id:_genId(slideType,'text'),
+            left:x, top:y, width, height,
+            content,
+            // 显式样式字段（PPTist 导出器依赖这些生成富文本）
+            defaultFontName:fontName,
+            defaultFontSize:fontSize,
+            defaultColor:color,
+            fontWeight,
+            fontSize,
+            color,
+            textAlign: align,
+            lineHeight,
+            wordSpace:0,
+            paragraphSpace:5,
+            inset,
+          };
         }
         function _shapeElement({slideType, x, y, width, height, fill='#f4f4f4', pathFormula='roundRect', keypoints=[0.05], outline=null, text=null, opacity=null}) {
           const el = { type:'shape', id:_genId(slideType,'shape'), left:x, top:y, width, height, viewBox:[200,200], pathFormula, keypoints, fill, outline, fixedRatio:false, text };
@@ -3934,14 +3951,14 @@
         }
 
         // HTML 模板
-        function _textHtml(content, size, weight='normal', color='#161616') {
-          return `<p style="text-align:left;"><span style="font-size:${size}px;font-weight:${weight};color:${color};">${content}</span></p>`;
+        function _textHtml(content, size, weight='normal', color='#161616', align='left') {
+          return `<p style="text-align:${align};font-size:${size}px;font-weight:${weight};color:${color};margin:0;"><span style="font-size:${size}px;font-weight:${weight};color:${color};">${content}</span></p>`;
         }
         function _kpiLabelHtml(content, color, size, weight='normal') {
-          return `<p style="text-align:left;"><span style="font-size:${size}px;font-weight:${weight};color:${color};">${content}</span></p>`;
+          return `<p style="text-align:left;font-size:${size}px;font-weight:${weight};color:${color};margin:0;"><span style="font-size:${size}px;font-weight:${weight};color:${color};">${content}</span></p>`;
         }
-        function _bulletHtml(items, size, color) {
-          return `<ul>${items.map(function(s){ return `<li style="font-size:${size}px;color:${color};margin-bottom:8px;">${s}</li>`; }).join('')}</ul>`;
+        function _bulletHtml(items, size, color, weight='normal') {
+          return `<ul style="font-size:${size}px;font-weight:${weight};color:${color};margin:0;padding-left:1.2em;">${items.map(function(s){ return `<li style="font-size:${size}px;font-weight:${weight};color:${color};margin-bottom:8px;">${s}</li>`; }).join('')}</ul>`;
         }
 
         function hexToRgb(hex) {
@@ -4292,7 +4309,12 @@
           if (type === 'text') return { ...base,
             content: String(el.content ?? el.text ?? ''),
             defaultFontName: el.defaultFontName || theme.fontName || 'Microsoft YaHei',
+            defaultFontSize: Number(el.defaultFontSize || el.fontSize || 18),
             defaultColor: el.defaultColor || el.color || theme.fontColor || '#0F172A',
+            fontWeight: el.fontWeight || 'normal',
+            fontSize: Number(el.fontSize || el.defaultFontSize || 18),
+            color: el.color || el.defaultColor || theme.fontColor || '#0F172A',
+            textAlign: el.textAlign || 'left',
             lineHeight: Number(el.lineHeight || 1.2) };
           if (type === 'image') return { ...base,
             src: el.src || el.url || el.image_url || el.imageUrl || '',
