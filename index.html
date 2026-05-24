@@ -2639,7 +2639,7 @@
         const aiPPTThemeColor = ref('#1e3a8a');  // 后端返回的 theme_color
         const showPPTistEditor = ref(false);
         // V4.1: cache busting via hash查询参数，避免CDN/浏览器缓存旧版editor子应用
-        const PPTIST_EDITOR_VERSION = 'v=20260524-5';
+        const PPTIST_EDITOR_VERSION = 'v=20260524-6';
         const pptistEditorUrl = ref(`${window.location.origin}/editor/?${PPTIST_EDITOR_VERSION}`);
         function getPPTistOrigin() {
           try { return new URL(pptistEditorUrl.value, window.location.href).origin; }
