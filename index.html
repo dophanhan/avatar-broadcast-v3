@@ -2639,7 +2639,7 @@
         const aiPPTThemeColor = ref('#1e3a8a');  // 后端返回的 theme_color
         const showPPTistEditor = ref(false);
         // V4.1: cache busting via hash查询参数，避免CDN/浏览器缓存旧版editor子应用
-        const PPTIST_EDITOR_VERSION = 'v=20260524-3';
+        const PPTIST_EDITOR_VERSION = 'v=20260524-4';
         const pptistEditorUrl = ref(`${window.location.origin}/editor/?${PPTIST_EDITOR_VERSION}`);
         function getPPTistOrigin() {
           try { return new URL(pptistEditorUrl.value, window.location.href).origin; }
@@ -4780,37 +4780,42 @@
           addLog('✅ 已在编辑器中精修完成，已同步至播报流程', 'success');
         }
 
-        // ── V4.1: PPTist 导出 ──
-        // 新策略：PPTist 只负责编辑返回 JSON，后端负责生成 PPTX
+        // ── V4.2: PPTist 内置导出（主路径：PPTist 原生生成 PPTX ArrayBuffer → 父页面下载）──
+        let pptistExportTimer = null;
         async function triggerPPTistExport() {
-          addLog('📦 正在准备导出 PPTX...', 'info');
+          addLog('📦 正在通过 PPTist 内置能力导出 PPTX...', 'info');
           showLoading('正在导出 PPTX...');
 
           try {
             const iframe = pptistFrame.value;
-            const taskId = currentTaskId.value;
 
-            // 优先：从编辑器同步最新数据，再后端导出
             if (iframe?.contentWindow) {
-              addLog('📤 同步 PPTist 编辑数据...', 'info');
-              pptistExportPending.value = true;
-              iframe.contentWindow.postMessage(
-                { type: 'REQUEST_PPTIST_CURRENT_DATA', reason: 'export' },
-                getPPTistOrigin()
-              );
+              const requestId = `pptist-export-${Date.now()}`;
+
+              clearTimeout(pptistExportTimer);
+              pptistExportTimer = setTimeout(() => {
+                addLog('⚠️ PPTist 内置导出超时，可尝试快照导出', 'warn');
+                hideLoading();
+              }, 20000);
+
+              iframe.contentWindow.postMessage({
+                type: 'REQUEST_PPTIST_EXPORT',
+                requestId,
+                filename: `${aiPPTTopic.value || 'presentation'}.pptx`,
+              }, getPPTistOrigin());
               return;
             }
 
-            // 编辑器不可用：直接用已保存的 render_model 或 pptist_data 后端导出
+            // 编辑器不可用：后端兜底
+            addLog('⚠️ 编辑器未就绪，回退后端导出', 'warn');
+            const taskId = currentTaskId.value;
             if (taskId) {
               await _backendExportPPTX(taskId);
             } else {
-              addLog('⚠️ 无 task_id，回退旧导出路径', 'warn');
               await _downloadFromOldExport();
             }
           } catch (e) {
             addLog('❌ PPTX 导出失败: ' + e.message, 'error');
-            showToast('PPTX 导出失败', 'error');
             hideLoading();
           }
         }
@@ -6556,6 +6561,29 @@ ${sentencesList}
             // V4.0: PPTIST_CURRENT_DATA → 走保存+播报同步
             if (event.data?.type === 'PPTIST_CURRENT_DATA') {
               _onPPTistDataReceived(event.data.data, false);
+            }
+            // V4.2: PPTIST_EXPORT_BUFFER → PPTist 内置导出 ArrayBuffer，父页面下载
+            if (event.data?.type === 'PPTIST_EXPORT_BUFFER') {
+              clearTimeout(pptistExportTimer);
+              pptistExportTimer = null;
+              const blob = new Blob([event.data.buffer], {
+                type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+              });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = event.data.filename || 'presentation.pptx';
+              a.click();
+              URL.revokeObjectURL(url);
+              hideLoading();
+              addLog('✅ PPTX 导出成功（PPTist 内置）', 'success');
+            }
+            // V4.2: PPTIST_EXPORT_ERROR → PPTist 内置导出失败
+            if (event.data?.type === 'PPTIST_EXPORT_ERROR') {
+              clearTimeout(pptistExportTimer);
+              pptistExportTimer = null;
+              hideLoading();
+              addLog('❌ PPTist 内置导出失败: ' + (event.data.message || ''), 'error');
             }
             // V4.0: PPT_DATA_EXPORTED → PPTist 内置导出结果，直接下载文件
             if (event.data?.type === 'PPT_DATA_EXPORTED') {
