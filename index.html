@@ -1502,193 +1502,147 @@
             </div>
           </div>
 
-          <!-- V3: AI 生成 PPT 大纲区域 -->
+          <!-- V3.6: AI PPT 三步向导 -->
           <div v-if="usePPT && pptSource === 'ai'" style="margin-top:16px;">
             <div style="background:#f8fafc; border-radius:12px; padding:20px; border:1px solid #e2e8f0;">
               <div style="display:flex; align-items:center; gap:8px; margin-bottom:16px;">
-                <span style="font-size:16px; font-weight:700; color:#1e293b;">✨ AI 智能生成 PPT</span>
+                <span style="font-size:16px; font-weight:700; color:#1e293b;">✨ AI 生成 PPT · 三步向导</span>
                 <span style="font-size:12px; color:#94a3b8;">（无需上传PPT文件）</span>
               </div>
 
-              <!-- Step 1: 生成大纲 -->
-              <div style="margin-bottom:16px;">
-                <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
-                  <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#475569; font-weight:600; white-space:nowrap;">主题:</label>
-                  <input v-model="aiPPTTopic" placeholder="PPT主题（如：2025年度工作总结）" 
-                    style="flex:1; min-width:200px; padding:10px 14px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px;" />
-                  <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#475569; font-weight:600; white-space:nowrap;">页数:</label>
-                  <select v-model.number="aiPPTPageCount" 
-                    style="padding:10px 14px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px; background:#fff;">
-                    <option :value="5">5 页</option>
-                    <option :value="8">8 页</option>
-                    <option :value="10">10 页</option>
-                    <option :value="12">12 页</option>
-                    <option :value="15">15 页</option>
+              <!-- 三步进程指示器 -->
+              <div style="display:flex;justify-content:center;gap:0;margin-bottom:20px;">
+                <template v-for="(s,si) in stepLabels" :key="si">
+                  <div style="display:flex;align-items:center;">
+                    <div :style="{width:'30px',height:'30px',borderRadius:'50%',display:'flex',alignItems:'center',justifyContent:'center',fontSize:'13px',fontWeight:'700',background:aiPPTStep>si+1?'#10b981':aiPPTStep===si+1?'#667eea':'#e2e8f0',color:aiPPTStep>=si+1?'#fff':'#94a3b8'}">{{aiPPTStep>si+1?'✓':si+1}}</div>
+                    <span :style="{marginLeft:'6px',fontSize:'12px',fontWeight:'600',color:aiPPTStep>=si+1?'#1e293b':'#94a3b8'}">{{s}}</span>
+                    <div v-if="si<2" :style="{width:'40px',height:'2px',background:aiPPTStep>si+1?'#10b981':'#e2e8f0',margin:'0 8px'}"></div>
+                  </div>
+                </template>
+              </div>
+
+              <!-- Step 1: 输入想法 -->
+              <div v-if="aiPPTStep===1">
+                <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
+                  <label style="font-size:13px;color:#475569;font-weight:600;">💡 主题:</label>
+                  <input v-model="aiPPTTopic" placeholder="PPT主题" style="flex:1;min-width:200px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;" />
+                  <label style="font-size:13px;color:#475569;font-weight:600;">📎 材料:</label>
+                  <input type="file" accept=".txt,.pdf,.docx" @change="handleAIPPTDocUpload" style="flex:1;min-width:140px;padding:8px;border:1px dashed #cbd5e1;border-radius:8px;font-size:12px;" />
+                </div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
+                  <label style="font-size:13px;color:#475569;font-weight:600;">🎨 风格:</label>
+                  <select v-model="aiPPTStyleId" style="padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;min-width:160px;">
+                    <option v-for="(sv,sk) in PPT_STYLE_PRESETS" :key="sk" :value="sk">{{sv.name}}</option>
                   </select>
-                  <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#475569; font-weight:600; white-space:nowrap;">模型:</label>
-                  <select v-model="aiPPTImageModel" 
-                    style="padding:10px 14px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px; background:#fff;">
+                  <label style="font-size:13px;color:#475569;font-weight:600;">📄 页数:</label>
+                  <select v-model.number="aiPPTPageCount" style="padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;">
+                    <option :value="5">5页</option><option :value="8">8页</option><option :value="10">10页</option><option :value="12">12页</option><option :value="15">15页</option>
+                  </select>
+                  <label style="font-size:13px;color:#475569;font-weight:600;">🖼️ 模型:</label>
+                  <select v-model="aiPPTImageModel" style="padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;">
                     <option value="doubao">豆包 Seedream</option>
                     <option value="gpt-image-2">GPT Image 2</option>
                   </select>
-                  <button class="btn btn-primary" @click="generatePPTOutline()" :disabled="aiPPTOutlineLoading || !config.text.trim()"
-                    style="padding:10px 24px; border-radius:8px; font-size:14px;">
-                    {{ aiPPTOutlineLoading ? '⏳ 生成中...' : '🤖 生成 PPT 大纲' }}
-                  </button>
                 </div>
-                <div v-if="!config.text.trim()" style="font-size:12px; color:#f59e0b; margin-top:6px;">⚠️ 请先在 Step 1 输入文案内容</div>
-              </div>
-
-              <!-- 大纲预览与编辑 -->
-              <div v-if="aiPPTOutline && aiPPTOutline.pages && aiPPTOutline.pages.length > 0" style="margin-bottom:16px;">
-                <div style="font-size:14px; font-weight:600; color:#475569; margin-bottom:8px;">大纲预览与编辑</div>
-                <div style="display:flex; gap:16px; flex-wrap:wrap;">
-                  <!-- 页面列表 -->
-                  <div style="flex:0 0 260px; max-height:420px; overflow-y:auto; background:#fff; border-radius:8px; border:1px solid #e2e8f0;">
-                    <div v-for="(page, idx) in aiPPTOutline.pages" :key="idx"
-                      class="outline-page-item"
-                      draggable="true"
-                      @dragstart="handleOutlineDragStart(idx)"
-                      @dragover.prevent="handleOutlineDragOver(idx)"
-                      @drop="handleOutlineDrop(idx)"
-                      @click="aiPPTSelectedPage = idx"
-                      :style="{
-                        padding: '10px 14px', borderBottom: '1px solid #f1f5f9',
-                        background: aiPPTSelectedPage === idx ? '#eff6ff' : '#fff',
-                        borderLeft: aiPPTSelectedPage === idx ? '3px solid #3b82f6' : '3px solid transparent'
-                      }">
-                      <div style="font-size:12px; color:#94a3b8;">
-                        {{ getPageTypeLabel(page.layout_style) }} · 第{{ page.page_number }}页
-                      </div>
-                      <div style="font-size:14px; font-weight:600; color:#1e293b; margin-top:2px;" :title="page.title">{{ (page.title || '未命名').substring(0, 20) }}{{ (page.title || '').length > 20 ? '...' : '' }}</div>
-                    </div>
-                  </div>
-                  <!-- 编辑区 -->
-                  <div v-if="aiPPTSelectedPage !== null && aiPPTOutline.pages[aiPPTSelectedPage]" style="flex:1; min-width:280px; background:#fff; border-radius:8px; border:1px solid #e2e8f0; padding:14px;">
-                    <div style="font-size:13px; font-weight:600; color:#475569; margin-bottom:4px;">页面版式</div>
-                    <select v-model="aiPPTOutline.pages[aiPPTSelectedPage].layout_style" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:10px; font-size:13px;">
-                      <option value="cover">📔 封面</option>
-                      <option value="text_only">📝 纯文字内容</option>
-                      <option value="text_left_chart_right">📊 左文右图</option>
-                      <option value="image_left_text_right">🖼️ 左图右文</option>
-                      <option value="comparison">⚖️ 左右对比</option>
-                      <option value="three_columns">📐 三列并排</option>
-                      <option value="grid_4">🔲 四宫格</option>
-                      <option value="data_focus">📈 数据聚焦</option>
-                      <option value="timeline">🕐 时间轴</option>
-                      <option value="ending">📄 结尾页</option>
-                    </select>
-                    <div style="font-size:13px; font-weight:600; color:#475569; margin-bottom:4px;">标题</div>
-                    <input v-model="aiPPTOutline.pages[aiPPTSelectedPage].title" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:10px; font-size:13px;" />
-                    <div v-if="aiPPTOutline.pages[aiPPTSelectedPage].layout_style === 'cover' || aiPPTOutline.pages[aiPPTSelectedPage].layout_style === 'ending'" style="margin-bottom:10px;">
-                      <div style="font-size:13px; font-weight:600; color:#475569; margin-bottom:4px;">副标题</div>
-                      <input v-model="aiPPTOutline.pages[aiPPTSelectedPage].subtitle" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;" />
-                    </div>
-                    <div v-if="aiPPTOutline.pages[aiPPTSelectedPage].layout_style !== 'cover' && aiPPTOutline.pages[aiPPTSelectedPage].layout_style !== 'ending'">
-                      <div style="font-size:13px; font-weight:600; color:#475569; margin-bottom:4px;">要点列表</div>
-                      <div v-for="(bullet, bi) in (aiPPTOutline.pages[aiPPTSelectedPage].exact_content || [])" :key="bi" style="display:flex; gap:6px; margin-bottom:6px;">
-                        <span style="font-size:13px; color:#94a3b8; padding-top:8px;">•</span>
-                        <input v-model="aiPPTOutline.pages[aiPPTSelectedPage].exact_content[bi]" style="flex:1; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;" />
-                        <button @click="aiPPTOutline.pages[aiPPTSelectedPage].exact_content.splice(bi, 1)" style="border:none; background:none; cursor:pointer; color:#ef4444; font-size:14px;">✕</button>
-                      </div>
-                      <button @click="addBullet()" style="font-size:12px; color:#3b82f6; background:none; border:1px dashed #3b82f6; border-radius:6px; padding:4px 10px; cursor:pointer;">+ 添加要点</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 生成背景图 -->
-              <div v-if="aiPPTOutline && aiPPTOutline.pages && aiPPTOutline.pages.length > 0" style="margin-bottom:12px;">
-                <button class="btn btn-success" @click="generatePPTBackgrounds()" :disabled="aiPPTBackgroundsLoading"
-                  style="padding:10px 24px; border-radius:8px; font-size:14px; background:linear-gradient(135deg,#667eea,#764ba2); color:#fff; border:none;">
-                  {{ aiPPTBackgroundsLoading ? '⏳ 生成页面视觉中...' : '🎨 批量生成页面视觉' }}
+                <textarea v-model="config.text" placeholder="请输入播报文案..." style="width:100%;min-height:80px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;margin-bottom:8px;"></textarea>
+                <button class="btn btn-primary" @click="generatePPTOutline()" :disabled="aiPPTOutlineLoading||!config.text.trim()" style="padding:12px 32px;border-radius:10px;font-size:15px;">
+                  {{aiPPTOutlineLoading?'⏳ 生成大纲中...':'🚀 生成 PPT 大纲'}}
                 </button>
-                <span style="font-size:12px; color:#94a3b8; margin-left:8px;">模型：{{ aiPPTImageModel === 'doubao' ? '豆包 Seedream' : 'GPT Image 2' }}</span>
-              </div>
+                <span style="font-size:12px;color:#94a3b8;margin-left:10px;">输入想法→AI自动生成大纲</span>
 
-              <div v-if="showPPTistEditor" style="margin-top:16px; border-radius:8px; overflow:hidden; border:2px solid #8b5cf6;">
-                <div style="background:#8b5cf6; color:#fff; padding:8px 16px; font-size:13px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                  <span>📝 专业编辑器精修</span>
-                  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                    <button @click="confirmPPTistAndBroadcast()" style="background:#10b981; color:#fff; border:none; padding:6px 18px; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer;">✅ 确认并使用</button>
-                    <button @click="triggerPPTistExport()" style="background:#f59e0b; color:#fff; border:none; padding:6px 18px; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer;">📦 导出 PPTX</button>
-                    <button v-if="currentTaskId" @click="checkQuality()" :disabled="qualityChecking" style="background:#6366f1; color:#fff; border:none; padding:6px 18px; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer;">🔍 {{ qualityChecking ? '检查中...' : '质量检查' }}</button>
-                  </div>
-                </div>
-                <div v-if="currentTaskId" style="padding:8px 16px; background:#fdf4ff; border-bottom:1px solid #e9d5ff; display:flex; gap:8px; flex-wrap:wrap;">
-                  <button v-for="item in chartQuickButtons" :key="item.type" @click="applyChartToCurrentPage(item.type)" :disabled="chartApplying" style="background:#fff; color:#6b21a8; border:1px solid #d8b4fe; padding:6px 12px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer;">
-                    {{ item.label }}
-                  </button>
-                  <span style="color:#d8b4fe; margin:0 4px;">|</span>
-                  <button v-for="item in imageLayoutButtons" :key="item.type" @click="applyImageLayoutToCurrentPage(item.type)" :disabled="chartApplying" style="background:#fff; color:#0d9488; border:1px solid #99f6e4; padding:6px 12px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer;">
-                    {{ item.label }}
-                  </button>
-                </div>
-                <!-- V4.0 任务状态栏 -->
-                <div v-if="currentTaskId" style="padding:6px 16px; background:#f8fafc; border-bottom:1px solid #e2e8f0; font-size:12px; display:flex; gap:16px; align-items:center; flex-wrap:wrap;">
-                  <span style="color:#64748b;">📋 {{ currentTaskId }}</span>
-                  <span v-if="taskStatus" :style="{color: statusColor(taskStatus.stage)}">● {{ taskStatus.stage }}</span>
-                  <span v-if="taskStatus?.progress >= 0" style="color:#2563eb;">{{ taskStatus.progress }}%</span>
-                  <span v-if="taskStatus?.source_of_truth" style="color:#059669;">📝 主数据: {{ taskStatus.source_of_truth }}</span>
-                  <span v-if="pptistDataVersion > 0" style="color:#7c3aed;">v{{ pptistDataVersion }}</span>
-                </div>
-                <iframe 
-                  ref="pptistFrame"
-                  :src="pptistEditorUrl"
-                  style="width:100%; height:75vh; border:none;"
-                  @load="onPPTistFrameLoaded"
-                ></iframe>
-                <!-- PPTist 日志面板 -->
-                <div v-if="pptistLogs.length > 0" style="border-top:1px solid #e2e8f0;">
-                  <div @click="pptistLogShow = !pptistLogShow" style="display:flex; justify-content:space-between; align-items:center; padding:6px 12px; background:#f1f5f9; cursor:pointer; font-size:12px; user-select:none;">
-                    <span>🐛 PPTist 日志 ({{ pptistLogs.length }}) <span v-if="pptistLogErrorCount > 0" style="color:#ef4444;">⚠️ {{ pptistLogErrorCount }} 错误</span></span>
-                    <div style="display:flex; gap:6px; align-items:center;">
-                      <select v-model="pptistLogFilter" @click.stop style="font-size:11px; padding:2px 4px; border:1px solid #cbd5e1; border-radius:3px; background:#fff;">
-                        <option value="all">全部</option>
-                        <option value="error">仅错误</option>
-                        <option value="warn">warn+error</option>
-                      </select>
-                      <button @click.stop="pptistLogs = []; pptistLogErrorCount = 0" style="font-size:11px; padding:2px 6px; border:1px solid #cbd5e1; border-radius:3px; background:#fff; cursor:pointer;">清空</button>
-                      <span style="font-size:11px; color:#94a3b8;">{{ pptistLogShow ? '▲' : '▼' }}</span>
+                <!-- 大纲预览 -->
+                <div v-if="aiPPTOutline&&aiPPTOutline.pages&&aiPPTOutline.pages.length>0" style="margin-top:14px;">
+                  <div style="font-size:14px;font-weight:600;color:#475569;margin-bottom:6px;">✅ 大纲已生成 · {{aiPPTOutline.pages.length}}页</div>
+                  <div style="display:flex;gap:12px;flex-wrap:wrap;">
+                    <div style="flex:0 0 220px;max-height:260px;overflow-y:auto;background:#fff;border-radius:8px;border:1px solid #e2e8f0;">
+                      <div v-for="(page,idx) in aiPPTOutline.pages" :key="idx" @click="aiPPTSelectedPage=idx" style="padding:8px;cursor:pointer;border-bottom:1px solid #f1f5f9;" :style="{background:aiPPTSelectedPage===idx?'#eff6ff':'#fff',borderLeft:aiPPTSelectedPage===idx?'3px solid #3b82f6':'3px solid transparent'}">
+                        <div style="font-size:10px;color:#94a3b8;">{{getPageTypeLabel(page.layout_style)}} · P{{page.page_number}}</div>
+                        <div style="font-size:12px;font-weight:600;">{{(page.title||'').substring(0,18)}}</div>
+                      </div>
+                    </div>
+                    <div v-if="aiPPTSelectedPage!==null&&aiPPTOutline.pages[aiPPTSelectedPage]" style="flex:1;min-width:220px;background:#fff;border-radius:8px;border:1px solid #e2e8f0;padding:10px;">
+                      <div style="display:flex;gap:6px;margin-bottom:6px;">
+                        <select v-model="aiPPTOutline.pages[aiPPTSelectedPage].layout_style" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                          <option value="cover">📔封面</option><option value="text_only">📝纯文字</option><option value="text_left_chart_right">📊左文右图</option><option value="image_left_text_right">🖼左图右文</option><option value="comparison">⚖对比</option><option value="three_columns">📐三列</option><option value="grid_4">🔲四宫格</option><option value="data_focus">📈数据</option><option value="timeline">🕐时间轴</option><option value="ending">📄结尾</option>
+                        </select>
+                        <input v-model="aiPPTOutline.pages[aiPPTSelectedPage].title" style="flex:1;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+                      </div>
+                      <div v-if="aiPPTOutline.pages[aiPPTSelectedPage].layout_style==='cover'||aiPPTOutline.pages[aiPPTSelectedPage].layout_style==='ending'">
+                        <input v-model="aiPPTOutline.pages[aiPPTSelectedPage].subtitle" placeholder="副标题" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+                      </div>
+                      <div v-else>
+                        <div v-for="(b,bi) in (aiPPTOutline.pages[aiPPTSelectedPage].exact_content||[])" :key="bi" style="display:flex;gap:4px;margin-bottom:3px;">
+                          <input v-model="aiPPTOutline.pages[aiPPTSelectedPage].exact_content[bi]" style="flex:1;padding:6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;" />
+                          <button @click="aiPPTOutline.pages[aiPPTSelectedPage].exact_content.splice(bi,1)" style="border:none;color:#ef4444;cursor:pointer;">✕</button>
+                        </div>
+                        <button @click="aiPPTOutline.pages[aiPPTSelectedPage].exact_content=[...(aiPPTOutline.pages[aiPPTSelectedPage].exact_content||[]),'']" style="font-size:11px;color:#3b82f6;border:1px dashed #3b82f6;border-radius:4px;padding:3px 8px;cursor:pointer;">+添加要点</button>
+                      </div>
                     </div>
                   </div>
-                  <div v-show="pptistLogShow" ref="pptistLogContainer" style="max-height:200px; overflow-y:auto; padding:4px 8px; background:#1e293b; font-family:monospace; font-size:11px;">
-                    <div v-for="(log, i) in filteredPPTistLogs" :key="i" :style="{ padding:'2px 4px', borderBottom:'1px solid rgba(255,255,255,0.04)', color: logColor(log.level), whiteSpace:'pre-wrap', wordBreak:'break-all' }">
-                      <span style="color:#64748b;">{{ formatPPTistTime(log.timestamp) }}</span>
-                      <span :style="{ fontWeight:'bold', marginLeft:'8px', color: logColor(log.level) }">{{ log.level.toUpperCase() }}</span>
-                      <span style="marginLeft:'6px'">{{ log.event }}</span>
-                      <span v-if="log.payload" style="color:#94a3b8; marginLeft:'6px'">{{ shortPayload(log.payload) }}</span>
-                    </div>
-                    <div v-if="filteredPPTistLogs.length === 0" style="color:#64748b; text-align:center; padding:12px;">暂无日志</div>
+                  <div style="margin-top:10px;">
+                    <button class="btn btn-success" @click="generatePageImages()" :disabled="aiPPTBackgroundsLoading" style="padding:12px 28px;border-radius:10px;font-size:15px;background:linear-gradient(135deg,#667eea,#764ba2);color:#fff;border:none;">
+                      {{aiPPTBackgroundsLoading?'⏳ 生成中...':'🎨 生成页面图片 → 预览'}}
+                    </button>
+                    <span style="font-size:12px;color:#94a3b8;margin-left:8px;">模型:{{aiPPTImageModel==='doubao'?'豆包':'GPT Image 2'}}|风格:{{(PPT_STYLE_PRESETS[aiPPTStyleId]||{}).name}}</span>
                   </div>
                 </div>
               </div>
 
-              <!-- 操作按钮 -->
-              <div style="margin-top:16px; display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
-                <button v-if="aiPPTAssembledPages.length > 0" class="btn" @click="useGeneratedPPTForBroadcast()"
-                  style="padding:12px 28px; border-radius:10px; font-size:15px; font-weight:600; background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none;">
-                  🎬 同步编辑结果并用于播报
-                </button>
-                <span style="font-size:12px; color:#94a3b8;">💡 请在编辑器中精修后点「确认并使用」开始播报</span>
+              <!-- Step 2: 图片预览 -->
+              <div v-if="aiPPTStep===2">
+                <div style="margin-bottom:8px;"><button @click="aiPPTStep=1" style="font-size:12px;color:#667eea;background:none;border:none;cursor:pointer;">←返回修改</button></div>
+                <div v-if="aiPPTPreviewImages.length>0" style="display:flex;gap:12px;min-height:400px;">
+                  <div style="flex:0 0 170px;max-height:460px;overflow-y:auto;background:#fff;border-radius:8px;border:1px solid #e2e8f0;">
+                    <div v-for="(img,idx) in aiPPTPreviewImages" :key="idx" @click="aiPPTPreviewPage=idx" style="padding:6px;cursor:pointer;border-bottom:1px solid #f1f5f9;" :style="{background:aiPPTPreviewPage===idx?'#eff6ff':'#fff'}">
+                      <div style="font-size:9px;color:#94a3b8;">{{getPageTypeLabel(img.layout_style)}}·P{{img.page_number}}</div>
+                      <img v-if="img.image_url" :src="img.image_url" style="width:100%;border-radius:3px;" />
+                      <div v-if="img.status==='loading'" style="text-align:center;color:#f59e0b;font-size:10px;">⏳</div>
+                      <div v-if="img.status==='failed'" style="text-align:center;color:#ef4444;font-size:10px;">❌</div>
+                    </div>
+                  </div>
+                  <div v-if="aiPPTPreviewPage!==null&&aiPPTPreviewImages[aiPPTPreviewPage]" style="flex:1;background:#fff;border-radius:8px;border:1px solid #e2e8f0;padding:14px;display:flex;flex-direction:column;">
+                    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">{{aiPPTPreviewImages[aiPPTPreviewPage].title||'第'+(aiPPTPreviewPage+1)+'页'}}</div>
+                    <div style="flex:1;display:flex;align-items:center;justify-content:center;background:#f8fafc;border-radius:8px;overflow:hidden;margin-bottom:10px;">
+                      <img v-if="aiPPTPreviewImages[aiPPTPreviewPage].image_url" :src="aiPPTPreviewImages[aiPPTPreviewPage].image_url" style="max-width:100%;max-height:100%;object-fit:contain;" />
+                      <div v-else style="color:#94a3b8;">⏳生成中...</div>
+                    </div>
+                    <div>
+                      <div style="font-size:11px;color:#64748b;margin-bottom:3px;">🎨提示词（修改后重新生成）</div>
+                      <div style="display:flex;gap:8px;">
+                        <textarea v-model="aiPPTPreviewImages[aiPPTPreviewPage].override_prompt" style="flex:1;min-height:50px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px;font-family:monospace;"></textarea>
+                        <button @click="regenerateSinglePageImage(aiPPTPreviewPage)" :disabled="aiPPTSingleRegenLoading" style="padding:6px 14px;border:none;border-radius:6px;background:#667eea;color:#fff;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;align-self:flex-end;">🔄重新生成</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div v-else style="text-align:center;padding:40px;color:#94a3b8;">⏳图片生成中...{{aiPPTImageModel==='doubao'?'豆包':'GPT Image 2'}}</div>
+                <div v-if="aiPPTPreviewImages.length>0" style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                  <button @click="downloadImageOnlyPPTX()" :disabled="aiPPTDownloading" style="padding:10px 20px;border:none;border-radius:10px;font-size:13px;font-weight:600;background:linear-gradient(135deg,#f59e0b,#d97706);color:#fff;cursor:pointer;">📥下载纯图PPT</button>
+                  <button @click="goToStep3()" :disabled="!allPreviewImagesReady" style="padding:10px 20px;border:none;border-radius:10px;font-size:13px;font-weight:600;background:linear-gradient(135deg,#667eea,#764ba2);color:#fff;cursor:pointer;">✏️图片转可编辑PPT</button>
+                </div>
               </div>
 
-              <!-- V4.0 质量报告面板 -->
-              <div v-if="qualityReport" style="margin-top:16px; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden;">
-                <div style="background:#f1f5f9; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer; display:flex; justify-content:space-between; align-items:center;" @click="showQualityPanel=!showQualityPanel">
-                  <span>🔍 质量报告 · {{ qualityReport.overall_score }}分
-                    <span v-if="qualityReport.blocking_errors > 0" style="color:#ef4444; margin-left:8px;">🔴 {{ qualityReport.blocking_errors }}</span>
-                    <span v-if="qualityReport.warnings > 0" style="color:#f59e0b; margin-left:8px;">🟡 {{ qualityReport.warnings }}</span>
-                    <span v-if="qualityReport.suggestions > 0" style="color:#3b82f6; margin-left:8px;">🔵 {{ qualityReport.suggestions }}</span>
-                  </span>
-                  <span style="font-size:11px; color:#94a3b8;">{{ showQualityPanel ? '▲' : '▼' }}</span>
+              <!-- Step 3: 编辑导出 -->
+              <div v-if="aiPPTStep===3">
+                <div style="margin-bottom:8px;"><button @click="aiPPTStep=2" style="font-size:12px;color:#667eea;background:none;border:none;cursor:pointer;">←返回预览</button></div>
+                <div v-if="aiPPTConverting" style="text-align:center;padding:30px;">
+                  <div style="font-size:15px;color:#667eea;font-weight:600;">🔄转换图片为可编辑PPT...</div>
+                  <div style="width:180px;height:4px;background:#e2e8f0;border-radius:2px;margin:14px auto;overflow:hidden;">
+                    <div style="height:100%;background:#667eea;border-radius:2px;transition:width 0.3s;" :style="{width:aiPPTConvertProgress+'%'}"></div>
+                  </div>
                 </div>
-                <div v-if="showQualityPanel" style="max-height:400px; overflow-y:auto;">
-                  <div v-for="page in qualityReport.pages" :key="page.page_id" style="padding:8px 16px; border-top:1px solid #f1f5f9;">
-                    <div style="font-size:12px; font-weight:600; margin-bottom:4px;">
-                      <span :style="{color: page.score >= 80 ? '#10b981' : page.score >= 60 ? '#f59e0b' : '#ef4444'}">{{ page.score }}分</span>
-                      {{ page.page_id }} · {{ page.layout }}
+                <div v-if="showPPTistEditor" style="margin-top:14px;border-radius:8px;overflow:hidden;border:2px solid #8b5cf6;">
+                  <div style="background:#8b5cf6;color:#fff;padding:8px 14px;font-size:13px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                    <span>📝专业编辑器精修</span>
+                    <div style="display:flex;gap:8px;">
+                      <button @click="confirmPPTistAndBroadcast()" style="background:#10b981;color:#fff;border:none;padding:6px 16px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;">✅确认并使用</button>
+                      <button @click="triggerPPTistExport()" style="background:#f59e0b;color:#fff;border:none;padding:6px 16px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;">📦导出PPTX</button>
                     </div>
+                  </div>
+                  <iframe ref="pptistFrame" :src="pptistEditorUrl" style="width:100%;height:70vh;border:none;" @load="onPPTistFrameLoaded"></iframe>
+                </div>
+              </div>
+
                     <div v-for="err in page.blocking_errors" :key="err.type" style="font-size:11px; color:#ef4444; padding-left:12px;">🔴 {{ err.message }}</div>
                     <div v-for="w in page.warnings" :key="w.type" style="font-size:11px; color:#f59e0b; padding-left:12px;">🟡 {{ w.message }}</div>
                     <div v-for="s in page.suggestions" :key="s.type" style="font-size:11px; color:#3b82f6; padding-left:12px;">🔵 {{ s.desc || s.message }}</div>
@@ -2624,6 +2578,21 @@
         // 步骤导航相关
         const step = ref(1);
         const usePPT = ref(false);
+        // V3.6: AI PPT 三步向导状态
+        const aiPPTStep = ref(1);
+        const aiPPTPreviewImages = ref([]);
+        const aiPPTPreviewPage = ref(0);
+        const aiPPTStyleId = ref('ibm_carbon');
+        const aiPPTSingleRegenLoading = ref(false);
+        const aiPPTDownloading = ref(false);
+        const aiPPTConverting = ref(false);
+        const aiPPTConvertProgress = ref(0);
+        const stepLabels = ['📝 输入想法', '🖼️ 图片预览', '✏️ 编辑导出'];
+        const allPreviewImagesReady = computed(() => {
+          if (!aiPPTPreviewImages.value || aiPPTPreviewImages.value.length === 0) return false;
+          return aiPPTPreviewImages.value.every(img => img.status === 'done');
+        });
+
 
         // V3: AI 生成 PPT 状态
         const pptSource = ref('upload'); // 'upload' | 'ai'
@@ -5322,6 +5291,124 @@
           } finally { hideLoading(); }
         }
 
+        // V3.6: 生成每页完整PPT截图（豆包/GPT Image 2）
+        async function generatePageImages() {
+          var outline = aiPPTOutline.value;
+          if (!outline || !outline.pages) return;
+          aiPPTBackgroundsLoading.value = true;
+          showLoading('正在生成页面图片...');
+          var pages = outline.pages.map(function(p) { return {
+            page_number: p.page_number, layout_style: p.layout_style,
+            title: p.title, subtitle: p.subtitle, exact_content: p.exact_content || [],
+            keywords: p.keywords || [], highlight_number: p.highlight_number,
+            number_label: p.number_label, left_label: p.left_label,
+            right_label: p.right_label, milestones: p.milestones || [],
+            override_prompt: ''
+          }; });
+          aiPPTPreviewImages.value = pages.map(function(p) { return {
+            page_number: p.page_number, layout_style: p.layout_style,
+            title: p.title, image_url: null, status: 'loading', override_prompt: ''
+          }; });
+          aiPPTStep.value = 2;
+          try {
+            var resp = await fetchWithTimeout(API_BASE_URL + '/ai/generate-page-images', {
+              method: 'POST', headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ pages: pages, model: aiPPTImageModel.value,
+                design_spec: outline.design_spec || {}, style_id: aiPPTStyleId.value })
+            }, 600000);
+            var data = await resp.json();
+            if (data.code !== 0) throw new Error(data.msg);
+            var images = (data.data && data.data.images) || [];
+            images.forEach(function(img) {
+              var found = aiPPTPreviewImages.value.find(function(p) { return p.page_number === img.page_number; });
+              if (found) { found.image_url = img.image_url; found.status = img.status; found.error = img.error; }
+            });
+            addLog('✅ 页面图片生成完成 (' + images.filter(function(i){return i.status==='done';}).length + '/' + images.length + ')', 'success');
+          } catch (e) {
+            addLog('❌ 图片生成失败: ' + e.message, 'error');
+            aiPPTPreviewImages.value.forEach(function(p) { if (p.status === 'loading') p.status = 'failed'; });
+          } finally { aiPPTBackgroundsLoading.value = false; hideLoading(); }
+        }
+
+        async function regenerateSinglePageImage(idx) {
+          var img = aiPPTPreviewImages.value[idx];
+          if (!img) return;
+          aiPPTSingleRegenLoading.value = true; img.status = 'loading';
+          var outline = aiPPTOutline.value;
+          var page = ((outline && outline.pages) || []).find(function(p){return p.page_number===img.page_number;}) || img;
+          try {
+            var resp = await fetchWithTimeout(API_BASE_URL + '/ai/generate-page-images', {
+              method: 'POST', headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ pages: [{ page_number: img.page_number, layout_style: img.layout_style,
+                title: page.title || img.title, subtitle: page.subtitle,
+                exact_content: page.exact_content || [], override_prompt: img.override_prompt || ''
+              }], model: aiPPTImageModel.value, style_id: aiPPTStyleId.value })
+            }, 300000);
+            var data = await resp.json();
+            var newImg = ((data.data && data.data.images) || [])[0];
+            if (newImg && newImg.image_url) { img.image_url = newImg.image_url; img.status = 'done';
+              addLog('✅ P' + img.page_number + ' 重生成完成', 'success');
+            } else { img.status = 'failed'; }
+          } catch(e) { img.status = 'failed'; addLog('❌ 重生成失败: ' + e.message, 'error'); }
+          finally { aiPPTSingleRegenLoading.value = false; }
+        }
+
+        async function downloadImageOnlyPPTX() {
+          if (!aiPPTPreviewImages.value.length) return;
+          aiPPTDownloading.value = true;
+          try {
+            var resp = await fetchWithTimeout(API_BASE_URL + '/api/download-image-pptx', {
+              method: 'POST', headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ images: aiPPTPreviewImages.value.map(function(i){return{image_url:i.image_url,page_number:i.page_number};}), title: aiPPTTopic.value || 'AI PPT' })
+            }, 120000);
+            var data = await resp.json();
+            if (data.code === 0 && data.data && data.data.download_url) {
+              window.open(data.data.download_url, '_blank');
+              showToast('下载已开始', 'success');
+            } else { showToast('下载失败: '+(data.msg||''), 'error'); }
+          } catch(e) { showToast('下载失败: '+e.message, 'error'); }
+          finally { aiPPTDownloading.value = false; }
+        }
+
+        async function goToStep3() {
+          aiPPTStep.value = 3; aiPPTConverting.value = true; aiPPTConvertProgress.value = 0;
+          showLoading('正在转换图片为可编辑PPT...');
+          try {
+            var progressInterval = setInterval(function() {
+              if (aiPPTConvertProgress.value < 90) aiPPTConvertProgress.value += Math.random() * 10 + 3;
+            }, 400);
+            var pages = aiPPTPreviewImages.value.map(function(img) {
+              var op = ((aiPPTOutline.value && aiPPTOutline.value.pages)||[]).find(function(p){return p.page_number===img.page_number;})||{};
+              return { page_number: img.page_number, background_url: img.image_url,
+                image_url: img.image_url, layout_style: img.layout_style || 'text_only',
+                title: op.title || img.title || '', subtitle: op.subtitle || '',
+                exact_content: op.exact_content || [] };
+            });
+            var assembled = pages.map(function(p) { return normalizePageToSlots(p); });
+            aiPPTAssembledPages.value = assembled;
+            clearInterval(progressInterval); aiPPTConvertProgress.value = 100;
+            showPPTistEditor.value = true;
+            addLog('✅ 已转换为可编辑PPT', 'success');
+          } catch(e) { addLog('❌ 转换失败: '+e.message, 'error'); }
+          finally { hideLoading(); aiPPTConverting.value = false; }
+        }
+
+        async function handleAIPPTDocUpload(e) {
+          var file = e.target.files[0];
+          if (!file) return;
+          showLoading('解析文档...');
+          var fd = new FormData(); fd.append('file', file);
+          try {
+            var r = await fetch(API_BASE_URL+'/doc/parse',{method:'POST',body:fd});
+            var d = await r.json();
+            if (d.code===0 && d.data && d.data.text) {
+              config.text = (config.text + '\n' + d.data.text).trim();
+              showToast('文档已追加', 'success');
+            } else { showToast('解析失败: '+(d.msg||''), 'error'); }
+          } catch(e) { showToast('解析失败: '+e.message, 'error'); }
+          finally { hideLoading(); e.target.value = ''; }
+        }
+
         // 处理本地 PPT 文件选择
         function handleLocalPptUpload(event) {
           const file = event.target.files[0];
@@ -6901,7 +6988,7 @@ ${sentencesList}
           aiPPTBackgroundsLoading, allBackgroundsReady,
           previewSlidePage, pptPreviewCanvas, currentEditingSlide, selectedSlotSummary, selectedImageSlot,
           historyStack, historyIndex, canUndo, canRedo, undo, redo,
-          getPageTypeLabel, switchToAIGenerate, generatePPTOutline, generatePPTBackgrounds,
+          aiPPTStep, aiPPTPreviewImages, aiPPTPreviewPage, aiPPTStyleId, aiPPTSingleRegenLoading, aiPPTDownloading, aiPPTConverting, aiPPTConvertProgress, stepLabels, allPreviewImagesReady, generatePageImages, regenerateSinglePageImage, downloadImageOnlyPPTX, goToStep3, handleAIPPTDocUpload, getPageTypeLabel, switchToAIGenerate, generatePPTOutline, generatePPTBackgrounds,
           regeneratePage, addBullet, openGeneratedImage,
           useGeneratedPPTForBroadcast, openSlidePreview, openSlideEditor, closeSlideEditor,
           regenerateInlineImage, regenerateCoverEndingBackground, regeneratePageImage, currentSlideImagePrompt, assemblePPT, getEditorStageStyle, getEditorShellStyle, getThumbnailSummary,
