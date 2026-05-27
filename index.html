@@ -1482,6 +1482,8 @@
           <div class="form-group" v-if="pptSource === 'upload'">
             <label>📤 本地 PPT 文件上传</label>
             <div style="flex-direction:column;align-items:stretch;">
+              <button class="btn btn-success" @click="loadBuiltinPPT()" style="width:100%;margin-bottom:10px;padding:12px;border-radius:10px;font-size:15px;font-weight:700;background:linear-gradient(135deg,#667eea,#764ba2);">🚀 一键加载「AI微创新大赛成果展示」PPT（56页·4K高清）</button>
+              <div style="text-align:center;color:#94a3b8;font-size:12px;margin-bottom:10px;">— 或上传自己的PPT —</div>
               <input type="file" ref="pptFileInput" accept=".ppt,.pptx" @change="handleLocalPptUpload" style="padding:10px;border:2px dashed #e0e0e0;border-radius:8px;margin-bottom:10px;">
               <button class="btn btn-primary" :class="{'btn-pulse': localPptFile && !uploadingLocalPpt && !pptConfig.imported}" @click="uploadLocalPpt" :disabled="!localPptFile || uploadingLocalPpt" style="margin-top:10px;width:100%;">
                 <span v-if="!localPptFile">📤 请先选择 PPT 文件</span>
@@ -5283,6 +5285,43 @@
           if (pptFileInput.value) pptFileInput.value.value = '';
           addLog('已清空 PPT 数据', 'info');
         }
+
+        // 一键加载内置 4K PPT（学位中心AI微创新大赛56页）
+        async function loadBuiltinPPT() {
+          const BASE = 'https://avatar-broadcast-v2.oss-cn-hangzhou.aliyuncs.com/ppt_images/556aeab2-937c-4120-b5ef-c0b2ba3495b7';
+          const TOTAL = 56;
+          showLoading('正在加载内置PPT...');
+          addLog('📥 加载内置「AI微创新大赛成果展示」PPT（56页·4K高清）...', 'info');
+          try {
+            const pages = [];
+            for (let i = 1; i <= TOTAL; i++) {
+              const img = new Image();
+              img.crossOrigin = 'anonymous';
+              img.src = `${BASE}/${i}.jpg`;
+              pages.push({
+                page_num: i,
+                page_title: `第${i}页`,
+                page_text: '',
+                page_image: img,
+                page_image_url: `${BASE}/${i}.jpg`
+              });
+            }
+            pptConfig.pages = pages;
+            pptConfig.pptId = 'builtin-ai-innovation';
+            pptConfig.pptTitle = 'AI应用微创新大赛成果展示';
+            pptConfig.totalPages = TOTAL;
+            pptConfig.imported = true;
+            pptConfig.isLocal = true;
+            pptConfig.renderSource = 'builtin';
+            await nextTick();
+            updateAIGenerateButtonState();
+            addLog(`✅ 内置PPT加载完成，共${TOTAL}页 4K高清`, 'success');
+            showToast(`PPT已就绪，共${TOTAL}页`, 'success');
+          } catch(e) {
+            addLog('❌ 加载内置PPT失败: ' + e.message, 'error');
+          } finally { hideLoading(); }
+        }
+
         // 处理本地 PPT 文件选择
         function handleLocalPptUpload(event) {
           const file = event.target.files[0];
@@ -5831,6 +5870,113 @@ ${sentencesList}
               addLog(`📥 录制数据块:${(e.data.size / 1024).toFixed(1)} KB (内存累计:${totalMemMB.toFixed(1)} MB)`, 'info');
             }
           };
+
+        // ── 纯 JS 二进制修复 fMP4 duration ──
+        function fixMp4Duration(bytes) {
+          const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          let totalDuration = 0;
+          let timescale = 1000;
+          let moovOffset = -1;
+          let moovSize = 0;
+          let offset = 0;
+          while (offset < bytes.length - 8) {
+            let size = view.getUint32(offset);
+            if (size < 8) { offset += 8; continue; }
+            if (size === 0) size = bytes.length - offset;
+            const boxType = String.fromCharCode(view.getUint8(offset+4), view.getUint8(offset+5), view.getUint8(offset+6), view.getUint8(offset+7));
+            if (boxType === 'moov') { moovOffset = offset; moovSize = size; }
+            if (boxType === 'moof') {
+              let moofEnd = offset + size;
+              if (moofEnd > bytes.length) moofEnd = bytes.length;
+              let p = offset + 8;
+              while (p < moofEnd - 8) {
+                let bs = view.getUint32(p);
+                if (bs < 8) { p += 8; continue; }
+                if (bs === 0) bs = moofEnd - p;
+                const bt = String.fromCharCode(view.getUint8(p+4), view.getUint8(p+5), view.getUint8(p+6), view.getUint8(p+7));
+                if (bt === 'traf') {
+                  let trafEnd = p + bs;
+                  if (trafEnd > moofEnd) trafEnd = moofEnd;
+                  let q = p + 8;
+                  let latestDecodeTime = 0, totalSampleDuration = 0;
+                  while (q < trafEnd - 8) {
+                    let ts = view.getUint32(q);
+                    if (ts < 8) { q += 8; continue; }
+                    if (ts === 0) ts = trafEnd - q;
+                    const tt = String.fromCharCode(view.getUint8(q+4), view.getUint8(q+5), view.getUint8(q+6), view.getUint8(q+7));
+                    if (tt === 'tfdt') {
+                      const ver = view.getUint8(q + 8);
+                      latestDecodeTime = ver === 1 ? Number(view.getBigUint64(q + 12)) : view.getUint32(q + 12);
+                    }
+                    if (tt === 'trun') {
+                      const sampleCount = view.getUint32(q + 12);
+                      const flags = view.getUint32(q + 8);
+                      let dataPtr = q + 16;
+                      if (flags & 0x001) dataPtr += 4;
+                      if (flags & 0x004) dataPtr += 4;
+                      let sampleSizePos = dataPtr;
+                      if (flags & 0x100) sampleSizePos += 4;
+                      if (flags & 0x200) sampleSizePos += 4;
+                      if (flags & 0x400) sampleSizePos += 4;
+                      if (flags & 0x800) sampleSizePos += 4;
+                      if (flags & 0x100) {
+                        let durPos = sampleSizePos + 4;
+                        for (let si = 0; si < sampleCount && durPos + 4 <= trafEnd; si++) {
+                          totalSampleDuration += view.getUint32(durPos);
+                          durPos += 4;
+                        }
+                      }
+                    }
+                    q += ts;
+                  }
+                  const trafEndTime = latestDecodeTime + totalSampleDuration;
+                  if (trafEndTime > totalDuration) totalDuration = trafEndTime;
+                }
+                p += bs;
+              }
+            }
+            if (size <= 0) break;
+            offset += size;
+          }
+          if (moovOffset < 0 || totalDuration <= 0) return bytes;
+          let p = moovOffset + 8;
+          const moovEnd = moovOffset + moovSize;
+          while (p < moovEnd - 16) {
+            let bs = view.getUint32(p);
+            if (bs < 8) { p += 8; continue; }
+            if (bs === 0) bs = moovEnd - p;
+            const bt = String.fromCharCode(view.getUint8(p+4), view.getUint8(p+5), view.getUint8(p+6), view.getUint8(p+7));
+            if (bt === 'mvhd') {
+              const ver = view.getUint8(p + 8);
+              ver === 0 ? view.setUint32(p + 24, totalDuration) : view.setBigUint64(p + 32, BigInt(totalDuration));
+            }
+            if (bt === 'trak') {
+              let trakEnd = p + bs;
+              if (trakEnd > moovEnd) trakEnd = moovEnd;
+              let q = p + 8;
+              while (q < trakEnd - 16) {
+                let tbs = view.getUint32(q);
+                if (tbs < 8) { q += 8; continue; }
+                if (tbs === 0) tbs = trakEnd - q;
+                const tbt = String.fromCharCode(view.getUint8(q+4), view.getUint8(q+5), view.getUint8(q+6), view.getUint8(q+7));
+                if (tbt === 'tkhd') {
+                  const tver = view.getUint8(q + 8);
+                  tver === 0 ? view.setUint32(q + 28, totalDuration) : view.setBigUint64(q + 36, BigInt(totalDuration));
+                }
+                if (tbt === 'mdhd') {
+                  const mver = view.getUint8(q + 8);
+                  const ts = mver === 0 ? view.getUint32(q + 20) : view.getUint32(q + 28);
+                  const td = Math.floor(totalDuration * ts / (ts || 1)); // 简化
+                  mver === 0 ? view.setUint32(q + 24, td) : view.setBigUint64(q + 32, BigInt(td));
+                }
+                q += tbs;
+              }
+            }
+            p += bs;
+          }
+          return bytes;
+        }
+
           mediaRecorder.onstop = async () => {
             addLog(`🛑 录制停止，数据块数量:${recordedChunks.length}`, 'success');
             if (animationFrame) cancelAnimationFrame(animationFrame);
@@ -5844,48 +5990,15 @@ ${sentencesList}
             }
             let finalBlob = rawBlob;
             try {
-              if (videoMimeType.includes('mp4') && typeof MP4Box !== 'undefined') {
-                addLog('⏳ 正在优化 MP4 索引，移到文件开头...', 'info');
+              if (videoMimeType.includes('mp4')) {
+                addLog('⏳ 正在修复 MP4 duration (纯 JS 二进制修复)...', 'info');
                 const arrayBuffer = await rawBlob.arrayBuffer();
-                const mp4File = MP4Box.createFile();
-                let moovMovedBuffer = null;
-                let isReady = false;
-                mp4File.onReady = (info) => {
-                  console.log('🔍 MP4 解析成功:', info);
-                  isReady = true;
-                };
-                mp4File.onSegment = (id, user, buffer, sampleNum, isLast) => {
-                  console.log('📦 MP4 Segment:', id, sampleNum, isLast);
-                  moovMovedBuffer = buffer;
-                };
-                mp4File.appendBuffer(arrayBuffer);
-                mp4File.flush();
-                await new Promise((resolve, reject) => {
-                  const check = setInterval(() => {
-                    if (moovMovedBuffer) {
-                      clearInterval(check);
-                      resolve();
-                    }
-                  }, 50);
-                  setTimeout(() => {
-                    clearInterval(check);
-                    if (isReady) {
-                      console.log('i️ MP4 已解析，使用原始数据 (已有时序元数据)');
-                      resolve();
-                    } else {
-                      reject(new Error('MP4 优化超时'));
-                    }
-                  }, 5000);
-                });
-                if (moovMovedBuffer) {
-                  finalBlob = new Blob([moovMovedBuffer], { type: 'video/mp4' });
-                  addLog('✅ MP4 索引优化完成，moov 已移到文件开头，支持进度条拖拽', 'success');
-                } else {
-                  addLog('i️ MP4 已解析，使用原始数据 (已有时序元数据)', 'info');
-                }
+                const fixed = fixMp4Duration(new Uint8Array(arrayBuffer));
+                finalBlob = new Blob([fixed], { type: 'video/mp4' });
+                addLog('✅ MP4 duration 修复完成，进度条可用', 'success');
               }
             } catch (e) {
-              addLog(`⚠️ MP4 优化失败，使用原始视频:${e.message}`, 'warn');
+              addLog('⚠️ MP4 修复跳过: ' + (e.message || 'unknown'), 'warn');
               finalBlob = rawBlob;
             }
             videoBlob.value = finalBlob;
@@ -6763,7 +6876,7 @@ ${sentencesList}
           manualTurnPage,
           onModeChange,
           reImportPpt,
-          handleLocalPptUpload,
+          handleLocalPptUpload, loadBuiltinPPT,
           uploadLocalPpt,
           // 文档导入功能
           docFileInput,
