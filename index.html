@@ -2623,6 +2623,72 @@
         const taskStatus = ref(null);
         const pptistDataVersion = ref(0);
         const pptistExportPending = ref(false);
+
+        // V4.3: PPTist bridge 可靠通信层 — sendPPTistRequest
+        function sendPPTistRequest(type, payload = {}, opts = {}) {
+          const iframe = pptistFrame.value;
+          if (!iframe?.contentWindow) {
+            return Promise.reject(new Error('PPTist iframe 不可用'));
+          }
+          const requestId = `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const maxRetries = opts.maxRetries ?? 4;
+          const timeoutMs = opts.timeoutMs ?? 3000;
+          return new Promise((resolve, reject) => {
+            let retries = 0;
+            let readyTimer = null;
+            let retryTimer = null;
+            
+            const doRetryOrFail = () => {
+              if (retries >= maxRetries) {
+                pptistPendingRequests.delete(requestId);
+                reject(new Error(type + ' 超时（已重试 ' + maxRetries + ' 次）'));
+                return;
+              }
+              retries++;
+              addLog(`🔄 重试 ${type}... (${retries}/${maxRetries})`, 'info');
+              // 重新发送 + 设新超时
+              iframe.contentWindow.postMessage({ type, requestId, payload }, getPPTistOrigin());
+              retryTimer = setTimeout(doRetryOrFail, timeoutMs);
+            };
+            
+            const send = () => {
+              if (!pptistBridgeReady.value) {
+                if (retries >= maxRetries) {
+                  reject(new Error('PPTist bridge 未就绪（已重试 ' + maxRetries + ' 次）'));
+                  return;
+                }
+                retries++;
+                addLog(`⏳ 等待 PPTist bridge 就绪... (${retries}/${maxRetries})`, 'info');
+                readyTimer = setTimeout(send, 800);
+                return;
+              }
+              if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
+              iframe.contentWindow.postMessage({ type, requestId, payload }, getPPTistOrigin());
+              retryTimer = setTimeout(doRetryOrFail, timeoutMs);
+              pptistPendingRequests.set(requestId, { resolve, reject, timer: retryTimer, type });
+            };
+            send();
+          });
+        }
+        function _resolvePPTistPending(requestId, data) {
+          if (!requestId) return false;
+          const pending = pptistPendingRequests.get(requestId);
+          if (!pending) return false;
+          clearTimeout(pending.timer);
+          pptistPendingRequests.delete(requestId);
+          pending.resolve(data);
+          return true;
+        }
+        function _rejectPPTistPending(requestId, message) {
+          if (!requestId) return false;
+          const pending = pptistPendingRequests.get(requestId);
+          if (!pending) return false;
+          clearTimeout(pending.timer);
+          pptistPendingRequests.delete(requestId);
+          pending.reject(new Error(message || pending.type + ' 失败'));
+          return true;
+        }
+
         // V4.0: 质量报告
         const qualityReport = ref(null);
         const showQualityPanel = ref(false);
@@ -2651,6 +2717,12 @@
         const pptistLogShow = ref(true);
         const pptistLogFilter = ref('all');
         const pptistLogContainer = ref(null);
+        
+        // V4.3: PPTist bridge 可靠通信层
+        const pptistBridgeReady = ref(false);
+        const pptistBridgeSession = ref('');
+        const pptistPendingRequests = new Map(); // requestId -> {resolve,reject,timer,retries,maxRetries,timeoutMs,message}
+        
         const filteredPPTistLogs = computed(() => {
           if (pptistLogFilter.value === 'all') return pptistLogs.value;
           if (pptistLogFilter.value === 'warn') return pptistLogs.value.filter(e => e.level === 'warn' || e.level === 'error' || e.level === 'fatal');
@@ -2774,12 +2846,44 @@
 
         // ==================== 全局工具函数 ====================
         // [修复] 移到顶层，模板可访问
-        // ==================== 通用 fetch 工具（带超时+中断） ====================
+        // ==================== Page Visibility（后台节流防护） ====================
+        let _pageVisible = true;
+        let _visibilityTimers = [];
+        document.addEventListener('visibilitychange', () => {
+          _pageVisible = !document.hidden;
+          if (_pageVisible) {
+            // 恢复所有被暂停的 abort timer
+            _visibilityTimers.forEach(t => {
+              t.remaining = Math.max(0, t.timeoutMs - (Date.now() - t.startedAt));
+              if (t.remaining > 0) {
+                t.handle = setTimeout(() => t.onAbort(), t.remaining);
+              } else {
+                t.onAbort();
+              }
+            });
+            _visibilityTimers = [];
+          } else {
+            // 暂停所有 abort timer
+            _visibilityTimers.forEach(t => clearTimeout(t.handle));
+          }
+        });
+
+        // ==================== 通用 fetch 工具（带超时+中断+后台防护） ====================
         function fetchWithTimeout(url, options = {}, timeoutMs = 600000) {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          const startedAt = Date.now();
+          const onAbort = () => controller.abort();
+          const timerEntry = { timeoutMs, startedAt, onAbort, handle: null, remaining: timeoutMs };
+          if (_pageVisible) {
+            timerEntry.handle = setTimeout(onAbort, timeoutMs);
+          }
+          _visibilityTimers.push(timerEntry);
           return fetch(url, { ...options, signal: controller.signal })
-            .finally(() => clearTimeout(timer));
+            .finally(() => {
+              clearTimeout(timerEntry.handle);
+              const idx = _visibilityTimers.indexOf(timerEntry);
+              if (idx > -1) _visibilityTimers.splice(idx, 1);
+            });
         }
 
         function showToast(message, type = 'info', duration = 3000) {
@@ -3459,47 +3563,199 @@
           // 不自动填主题，让用户自己输入
         }
 
+        function createSSEParser(onEvent) {
+          let buffer = '';
+          return function(chunk) {
+            buffer += chunk;
+            const parts = buffer.split('\n\n');
+            buffer = parts.pop() || '';
+            parts.forEach(part => {
+              const lines = part.split('\n').filter(line => line.startsWith('data:'));
+              if (!lines.length) return;
+              const dataText = lines.map(line => line.replace(/^data:\s?/, '')).join('\n');
+              if (!dataText) return;
+              try {
+                onEvent(JSON.parse(dataText));
+              } catch (e) {
+                console.warn('SSE parse failed:', e, dataText);
+              }
+            });
+          };
+        }
+
+        async function streamSSE(url, fetchOptions, onEvent, timeoutMs = AI_TIMEOUT_MS) {
+          const resp = await fetchWithTimeout(url, fetchOptions, timeoutMs);
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+          const reader = resp.body?.getReader?.();
+          if (!reader) {
+            throw new Error('当前浏览器不支持流式读取');
+          }
+          const decoder = new TextDecoder('utf-8');
+          const parseChunk = createSSEParser(onEvent);
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            parseChunk(decoder.decode(value, { stream: true }));
+          }
+          parseChunk(decoder.decode());
+        }
+
+        async function fetchWithRetry(url, opts = {}, retries = 2) {
+          let lastError = null;
+          for (let attempt = 0; attempt <= retries; attempt++) {
+            try {
+              const resp = await fetchWithTimeout(url, opts, AI_TIMEOUT_MS);
+              if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+              return resp;
+            } catch (e) {
+              lastError = e;
+              if (attempt >= retries) break;
+              await new Promise(resolve => setTimeout(resolve, 800 * (attempt + 1)));
+            }
+          }
+          throw lastError || new Error('request failed');
+        }
+
+        async function asyncPool(concurrency, tasks, workerFn) {
+          const ret = [];
+          const executing = [];
+          for (const task of tasks) {
+            const p = Promise.resolve().then(() => workerFn(task));
+            ret.push(p);
+            if (concurrency <= tasks.length) {
+              const e = p.then(() => executing.splice(executing.indexOf(e), 1));
+              executing.push(e);
+              if (executing.length >= concurrency) {
+                await Promise.race(executing);
+              }
+            }
+          }
+          return Promise.allSettled(ret);
+        }
+
         async function generatePPTOutline() {
           aiPPTOutlineLoading.value = true;
           aiPPTBackgrounds.value = [];
           aiPPTSelectedPage.value = null;
-          showLoading('正在理解内容...');
-          addLog('🤖 正在生成 PPT 大纲...', 'info');
+          aiPPTOutline.value = { pages: [] };
+          aiPPTOutlineDesc.value = { cover_prompt: '', body_prompt: '', ending_prompt: '' };
+          showLoading('正在搜索资料并生成文稿...');
+          addLog('🔍 正在搜索相关资料并整理 PPT 文稿...', 'info');
           try {
-            const resp = await fetchWithTimeout(`${API_BASE_URL}/ai/generate-ppt-outline`, {
+            // 1. 启动异步任务
+            const startResp = await fetchWithTimeout(`${API_BASE_URL}/ai/generate-outline-v2-start`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                content_text: config.text,
                 topic: aiPPTTopic.value || '演示文稿',
+                material_text: config.text,
+                style_id: aiPPTStyleId.value || 'ibm_carbon',
                 page_count: aiPPTPageCount.value
               })
-            });
-            const data = await resp.json();
-            if (data.code !== 0) throw new Error(data.msg);
-            showLoading('正在设计视觉风格...');
-            // 使用版式坐标字典自动生成 elements
-            const pages = data.data.pages.map(page => normalizePageToSlots(page));
-            // 保存 cover_prompt / body_prompt / ending_prompt 供背景生成用
-            aiPPTOutlineDesc.value = {
-              cover_prompt: data.data.cover_prompt || '',
-              body_prompt: data.data.body_prompt || '',
-              ending_prompt: data.data.ending_prompt || ''
-            };
-            // 保存 theme_color + design_spec（从 design_spec 中提取）
-            const ds = data.data.design_spec || {};
-            aiPPTThemeColor.value = ds.theme_color || '#1e3a8a';
-            // 同步到 outline 供后续 layout 用
-            data.data.theme_color = aiPPTThemeColor.value;
-            aiPPTOutline.value = { ...data.data, pages };
-            aiPPTSelectedPage.value = 0;
-            showLoading('正在编排页面内容...');
-            addLog(`✅ PPT 大纲生成成功，共 ${pages.length} 页`, 'success');
-            showToast(`大纲生成成功，共 ${data.data.pages.length} 页`, 'success');
+            }, 30000);
+            const startData = await startResp.json();
+            if (startData.code !== 0) throw new Error(startData.msg || '启动任务失败');
+            const taskId = startData.data?.task_id;
+            if (!taskId) throw new Error('未获取到任务 ID');
 
-            // ── V4.0: 自动生成策略包 ──
-            _generateStrategyPackage(data.data, pages.length);
+            // 2. 轮询进度
+            addLog('📄 任务已启动,正在生成 PPT 大纲...', 'info');
+            let lastMsg = '';
+            let result = null;
+            const pollStart = Date.now();
+            const pollTimeout = 600000; // 10 分钟总超时
+            while (Date.now() - pollStart < pollTimeout) {
+              await new Promise(r => setTimeout(r, 1500));
+              const statusResp = await fetchWithTimeout(
+                `${API_BASE_URL}/ai/generate-outline-v2-status?task_id=${taskId}`,
+                {}, 15000
+              );
+              const statusData = await statusResp.json();
+              if (statusData.code !== 0) continue;
+              const s = statusData.data || {};
+              // 更新进度提示
+              const stages = Array.isArray(s.stages) ? s.stages : [];
+              const latestStage = stages[stages.length - 1];
+              if (latestStage && latestStage.text !== lastMsg) {
+                lastMsg = latestStage.text;
+                const progress = s.progress || 0;
+                showLoading(`${lastMsg} (${progress}%)`);
+                addLog(`⏳ ${lastMsg}`, 'info');
+              }
+              if (s.status === 'done' && s.result) {
+                result = s.result;
+                break;
+              }
+              if (s.status === 'error') {
+                throw new Error(s.error || s.message || '任务执行失败');
+              }
+            }
+            if (!result) throw new Error('大纲生成超时,请重试');
+
+            // 3. 解析结果(兼容旧结构)
+            const outlineData = result.outline || {};
+            const ds = outlineData.design_spec || {};
+            const rawPages = Array.isArray(outlineData.pages) ? outlineData.pages : [];
+            aiPPTThemeColor.value = ds.theme_color || '#1e3a8a';
+            aiPPTOutlineDesc.value = {
+              cover_prompt: outlineData.cover_prompt || '',
+              body_prompt: outlineData.body_prompt || '',
+              ending_prompt: outlineData.ending_prompt || ''
+            };
+
+            addLog(`✅ 文稿与大纲生成完成,共 ${rawPages.length} 页`, 'success');
+
+            aiPPTOutline.value = {
+              design_spec: ds,
+              core_subject: outlineData.core_subject || outlineData.topic || '',
+              preferred_style: outlineData.preferred_style || '',
+              cover_prompt: outlineData.cover_prompt || '',
+              body_prompt: outlineData.body_prompt || '',
+              ending_prompt: outlineData.ending_prompt || '',
+              theme_color: aiPPTThemeColor.value,
+              pages: rawPages.map((page, idx) => ({
+                page_number: page.page_number || (idx + 1),
+                layout_style: page.layout_style || '',
+                title: page.title || `第 ${idx + 1} 页`,
+                subtitle: page.subtitle || '',
+                exact_content: Array.isArray(page.exact_content) ? page.exact_content : [],
+                slots: {}
+              }))
+            };
+            if (rawPages.length > 0) aiPPTSelectedPage.value = 0;
+
+            showLoading(`正在填充页面内容... 0/${rawPages.length}`);
+            addLog('🎨 已收到完整大纲，开始渐进填充页面...', 'info');
+
+            await nextTick();
+            await new Promise((resolve, reject) => {
+              let index = 0;
+              function fillNextPage() {
+                try {
+                  if (index >= rawPages.length) {
+                    resolve();
+                    return;
+                  }
+                  const normalizedPage = normalizePageToSlots(rawPages[index] || {});
+                  aiPPTOutline.value.pages.splice(index, 1, normalizedPage);
+                  index += 1;
+                  showLoading(`正在填充页面内容... ${index}/${rawPages.length}`);
+                  requestAnimationFrame(fillNextPage);
+                } catch (err) {
+                  reject(err);
+                }
+              }
+              requestAnimationFrame(fillNextPage);
+            });
+
+            const pages = aiPPTOutline.value?.pages || [];
+            addLog(`✅ PPT 大纲生成成功，共 ${pages.length} 页`, 'success');
+            showToast(`大纲生成成功，共 ${pages.length} 页`, 'success');
+            _generateStrategyPackage(aiPPTOutline.value, pages.length);
           } catch (e) {
+            aiPPTOutline.value = null;
             addLog(`❌ PPT 大纲生成失败: ${e.message}`, 'error');
             showToast(`大纲生成失败: ${e.message}`, 'error');
           } finally {
@@ -3545,16 +3801,10 @@
           const desc = aiPPTOutlineDesc.value || {};
           const pages = outline.pages || [];
 
-          addLog('🎨 开始并发生成封面/正文/尾页底图 + 插图...', 'info');
-          aiPPTBackgrounds.value = [
-            { key: 'cover', page_number: 0, image_url: null, status: 'loading' },
-            { key: 'body', page_number: 0, image_url: null, status: 'loading' },
-            { key: 'ending', page_number: 0, image_url: null, status: 'loading' }
-          ];
+          addLog('🎨 开始逐张生成封面/尾页/插图...', 'info');
           aiPPTAssembledPages.value = [];
 
           try {
-            // 1. 提取所有插图 (图文版式页的 inline_image_prompt)
             const inlineImages = [];
             pages.forEach(page => {
               const prompt = page.inline_image_prompt || buildFallbackInlineImagePrompt(page, outline);
@@ -3568,32 +3818,6 @@
               }
             });
 
-            // 2. 直接发送给画图接口 (封面 + 正文底板 + 尾页 + 插图)
-            showLoading('正在生成封面、尾页和页面插图...');
-            const imageResp = await fetchWithTimeout(`${API_BASE_URL}/ai/generate-ppt-backgrounds`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                cover_prompt: desc.cover_prompt || outline.cover_prompt || '',
-                body_prompt: desc.body_prompt || outline.body_prompt || '',
-                ending_prompt: desc.ending_prompt || outline.ending_prompt || '',
-                inline_images: inlineImages,
-                model: aiPPTImageModel.value,
-                design_spec: outline.design_spec || {}
-              })
-            }, AI_TIMEOUT_MS);
-
-            const imageData = await imageResp.json();
-            if (imageData.code !== 0) throw new Error(imageData.msg || '图片生成失败');
-
-            const results = imageData.data || {};
-            const inlineTotal = inlineImages.length;
-            if (inlineTotal > 0) {
-              showLoading(`正在绘制插图(${inlineTotal}/${inlineTotal})...`);
-            }
-            aiPPTAllImages.value = results;
-
-            // 3. 组装版式数据 (图文版式固定配图坐标)
             aiPPTSlidesLayout.value = {
               slides: pages.map(p => ({
                 page_number: p.page_number,
@@ -3604,17 +3828,90 @@
               }))
             };
 
-            aiPPTBackgrounds.value = ['cover', 'body', 'ending'].map(key => ({
-              key,
-              page_number: 0,
-              image_url: results[key]?.image_url || null,
-              status: results[key]?.status || 'failed',
-              error: results[key]?.error || ''
-            }));
+            const tasks = [];
+            const coverPrompt = desc.cover_prompt || outline.cover_prompt || '';
+            const endingPrompt = desc.ending_prompt || outline.ending_prompt || '';
+            if (coverPrompt) tasks.push({ key: 'cover', prompt: coverPrompt, page_number: 0 });
+            if (endingPrompt) tasks.push({ key: 'ending', prompt: endingPrompt, page_number: 0 });
+            inlineImages.forEach(item => tasks.push(item));
+
+            aiPPTBackgrounds.value = [
+              { key: 'cover', page_number: 0, image_url: null, status: coverPrompt ? 'loading' : 'skipped' },
+              { key: 'body', page_number: 0, image_url: null, status: 'solid' },
+              { key: 'ending', page_number: 0, image_url: null, status: endingPrompt ? 'loading' : 'skipped' },
+              ...inlineImages.map(item => ({ key: item.key, page_number: item.page_number, image_url: null, status: 'loading' }))
+            ];
+            aiPPTAllImages.value = {
+              body: {
+                image_url: null,
+                status: 'solid',
+                error: '',
+                bg_color: (outline.design_spec || {}).bg_color || '#F8FAFC'
+              }
+            };
+
+            const updateBackgroundItem = (payload) => {
+              aiPPTAllImages.value = {
+                ...aiPPTAllImages.value,
+                [payload.key]: {
+                  image_url: payload.image_url || null,
+                  status: payload.status || 'failed',
+                  error: payload.error || '',
+                  bg_color: payload.bg_color || null
+                }
+              };
+              const idx = aiPPTBackgrounds.value.findIndex(item => item.key === payload.key);
+              const nextItem = {
+                key: payload.key,
+                page_number: payload.page_number || aiPPTBackgrounds.value[idx]?.page_number || 0,
+                image_url: payload.image_url || null,
+                status: payload.status || 'failed',
+                error: payload.error || ''
+              };
+              if (idx >= 0) aiPPTBackgrounds.value.splice(idx, 1, nextItem);
+              else aiPPTBackgrounds.value.push(nextItem);
+            };
+
+            const worker = async (task) => {
+              try {
+                const resp = await fetchWithRetry(`${API_BASE_URL}/ai/generate-single-image`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    prompt: task.prompt,
+                    model: aiPPTImageModel.value
+                  })
+                }, 2);
+                const data = await resp.json();
+                if (data.code !== 0) throw new Error(data.msg || '单图生成失败');
+                const result = data.data || {};
+                updateBackgroundItem({
+                  key: task.key,
+                  page_number: task.page_number || 0,
+                  image_url: result.image_url || null,
+                  status: result.status || (result.image_url ? 'done' : 'failed'),
+                  error: result.error || ''
+                });
+              } catch (e) {
+                updateBackgroundItem({
+                  key: task.key,
+                  page_number: task.page_number || 0,
+                  image_url: null,
+                  status: 'failed',
+                  error: e.message || 'unknown error'
+                });
+              } finally {
+                const doneCount = aiPPTBackgrounds.value.filter(item => item.status !== 'loading').length;
+                showLoading(`正在生成图片... ${doneCount}/${aiPPTBackgrounds.value.length}`);
+                assemblePPT();
+              }
+            };
+
+            showLoading(`正在生成图片... 1/${aiPPTBackgrounds.value.length}`);
+            await asyncPool(3, tasks, worker);
 
             assemblePPT();
 
-            // 自动展开 PPTist 编辑器 iframe
             nextTick(() => {
               showPPTistEditor.value = true;
               addLog('📝 编辑器已就绪，可在下方精修后确认', 'success');
@@ -3623,7 +3920,6 @@
             const fail = aiPPTBackgrounds.value.filter(bg => bg.status === 'failed').length;
             addLog(`✅ 生成完成，${fail} 失败`, fail > 0 ? 'warn' : 'success');
             showToast(`PPT 组装完成`, fail > 0 ? 'warn' : 'success');
-            // V4: 组装后自动保存 render_model
             if (currentTaskId.value) {
               await saveRenderModel(currentTaskId.value, {
                 pages: aiPPTAssembledPages.value,
@@ -4550,11 +4846,22 @@
 
           showPPTistEditor.value = true;
           pptistFrameLoaded.value = false;
+          pptistBridgeReady.value = false;
+          pptistBridgeSession.value = '';
           addLog('🎨 已打开专业编辑器嵌入视图', 'info');
         }
 
         function onPPTistFrameLoaded() {
           pptistFrameLoaded.value = true;
+          // V4.3: 重置 bridge 状态（iframe 重载时 reload）
+          pptistBridgeReady.value = false;
+          pptistBridgeSession.value = '';
+          // 清理所有未完成的 pending 请求
+          for (const [rid, pending] of pptistPendingRequests) {
+            clearTimeout(pending.timer);
+            pending.reject(new Error('PPTist iframe 已重载'));
+          }
+          pptistPendingRequests.clear();
           // 不在此处发送数据，等待 PPTist 通过 PPTIST_READY 消息通知已就绪
         }
 
@@ -4724,14 +5031,17 @@
         }
 
         // V4.0: PPTist 编辑器「确认并使用」→ 请求 PPTist 编辑数据 + 保存到后端
-        function confirmPPTistAndBroadcast() {
-          const iframe = pptistFrame.value;
-          if (!iframe?.contentWindow) {
-            showToast('编辑器未就绪，请稍后重试', 'warn');
-            return;
+        async function confirmPPTistAndBroadcast() {
+          try {
+            addLog('📤 正在向 PPTist 请求当前编辑数据...', 'info');
+            const result = await sendPPTistRequest('REQUEST_PPTIST_CURRENT_DATA', {
+              reason: 'confirm_and_broadcast',
+            }, { maxRetries: 4, timeoutMs: 3000 });
+            await _onPPTistDataReceived(result.data || result, false);
+          } catch (e) {
+            addLog('❌ 获取 PPTist 当前数据失败: ' + e.message, 'error');
+            showToast('编辑器通信失败，请稍候重试', 'error');
           }
-          addLog('📤 正在向 PPTist 请求当前编辑数据...', 'info');
-          iframe.contentWindow.postMessage({ type: 'REQUEST_PPTIST_CURRENT_DATA' }, getPPTistOrigin());
         }
 
         // V4.1: PPTIST_CURRENT_DATA → 保存到后端 + 如果需要导出则触发后端导出
@@ -4774,7 +5084,6 @@
         }
 
         // ── V4.2: PPTist 内置导出（主路径：PPTist 原生生成 PPTX ArrayBuffer → 父页面下载）──
-        let pptistExportTimer = null;
         async function triggerPPTistExport() {
           addLog('📦 正在通过 PPTist 内置能力导出 PPTX...', 'info');
           showLoading('正在导出 PPTX...');
@@ -4783,20 +5092,27 @@
             const iframe = pptistFrame.value;
 
             if (iframe?.contentWindow) {
-              const requestId = `pptist-export-${Date.now()}`;
-
-              clearTimeout(pptistExportTimer);
-              pptistExportTimer = setTimeout(() => {
-                addLog('⚠️ PPTist 内置导出超时，可尝试快照导出', 'warn');
-                hideLoading();
-              }, 20000);
-
-              iframe.contentWindow.postMessage({
-                type: 'REQUEST_PPTIST_EXPORT',
-                requestId,
+              // V4.3: 使用可靠 bridge（带 ready 等待 + retry）
+              const result = await sendPPTistRequest('REQUEST_PPTIST_EXPORT', {
                 filename: `${aiPPTTopic.value || 'presentation'}.pptx`,
-              }, getPPTistOrigin());
-              return;
+              }, { maxRetries: 2, timeoutMs: 15000 });
+              // 如果 bridge 成功返回了 buffer，直接下载
+              if (result?.buffer) {
+                const blob = new Blob([result.buffer], {
+                  type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = result.filename || `${aiPPTTopic.value || 'presentation'}.pptx`;
+                a.click();
+                URL.revokeObjectURL(url);
+                hideLoading();
+                addLog('✅ PPTX 导出成功（PPTist 内置）', 'success');
+                return;
+              }
+              // 没有 buffer：bridge 返回了但数据可能是简化格式
+              addLog('⚠️ PPTist 内置导出未返回 buffer，回退后端导出', 'warn');
             }
 
             // 编辑器不可用：后端兜底
@@ -6782,12 +7098,26 @@ ${sentencesList}
             if (event.origin !== getPPTistOrigin()) return;
             // V4.0: PPTIST_CURRENT_DATA → 走保存+播报同步
             if (event.data?.type === 'PPTIST_CURRENT_DATA') {
+              // V4.3: 优先走 pending map（用于 sendPPTistRequest Promise 链路）
+              const reqId = event.data?.requestId;
+              if (reqId && _resolvePPTistPending(reqId, event.data)) {
+                console.log('[Parent] PPTIST_CURRENT_DATA resolved via pending map:', reqId);
+                return;
+              }
+              // 兜底：非 requestId 匹配的异步消息（兼容旧流程）
               _onPPTistDataReceived(event.data.data, false);
+            }
+            // V4.3: PPTIST_CURRENT_DATA_ERROR → 错误处理
+            if (event.data?.type === 'PPTIST_CURRENT_DATA_ERROR') {
+              const reqId = event.data?.requestId;
+              if (reqId && _rejectPPTistPending(reqId, event.data?.message)) {
+                console.log('[Parent] PPTIST_CURRENT_DATA_ERROR rejected via pending map:', reqId);
+                return;
+              }
+              addLog('⚠️ PPTist 返回错误: ' + (event.data?.message || '未知'), 'warn');
             }
             // V4.2: PPTIST_EXPORT_BUFFER → PPTist 内置导出 ArrayBuffer，父页面下载
             if (event.data?.type === 'PPTIST_EXPORT_BUFFER') {
-              clearTimeout(pptistExportTimer);
-              pptistExportTimer = null;
               const blob = new Blob([event.data.buffer], {
                 type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
               });
@@ -6801,9 +7131,10 @@ ${sentencesList}
               addLog('✅ PPTX 导出成功（PPTist 内置）', 'success');
             }
             // V4.2: PPTIST_EXPORT_ERROR → PPTist 内置导出失败
+            // V4.3: 同时尝试匹配 pending map（兼容 sendPPTistRequest 路径）
             if (event.data?.type === 'PPTIST_EXPORT_ERROR') {
-              clearTimeout(pptistExportTimer);
-              pptistExportTimer = null;
+              const reqId = event.data?.requestId;
+              if (reqId && _rejectPPTistPending(reqId, event.data?.message)) return;
               hideLoading();
               addLog('❌ PPTist 内置导出失败: ' + (event.data.message || ''), 'error');
             }
@@ -6812,6 +7143,9 @@ ${sentencesList}
               _handlePPTistExportedFile(event.data);
             }
             if (event.data?.type === 'PPTIST_READY') {
+              // V4.3: 标记 bridge 就绪 + 记录 session
+              pptistBridgeReady.value = true;
+              pptistBridgeSession.value = event.data?.sessionId || '';
               if (!aiPPTAssembledPages.value.length) {
                 console.warn('[Parent] PPTIST_READY received but aiPPTAssembledPages is empty, cannot send data');
                 return;
@@ -6990,6 +7324,7 @@ ${sentencesList}
           historyStack, historyIndex, canUndo, canRedo, undo, redo,
           aiPPTStep, aiPPTPreviewImages, aiPPTPreviewPage, aiPPTStyleId, aiPPTSingleRegenLoading, aiPPTDownloading, aiPPTConverting, aiPPTConvertProgress, stepLabels, allPreviewImagesReady, generatePageImages, regenerateSinglePageImage, downloadImageOnlyPPTX, goToStep3, handleAIPPTDocUpload, getPageTypeLabel, switchToAIGenerate, generatePPTOutline, generatePPTBackgrounds,
           regeneratePage, addBullet, openGeneratedImage,
+          createSSEParser, streamSSE,
           useGeneratedPPTForBroadcast, openSlidePreview, openSlideEditor, closeSlideEditor,
           regenerateInlineImage, regenerateCoverEndingBackground, regeneratePageImage, currentSlideImagePrompt, assemblePPT, getEditorStageStyle, getEditorShellStyle, getThumbnailSummary,
           getThumbnailDividerStyle, showSlideDivider, ensureSlotArray, ensureTimelineMilestones, updateSlot, updateBullet, updateMilestoneLabel, updateMilestoneText,
